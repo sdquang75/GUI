@@ -186,7 +186,7 @@ namespace GUI.Forms
 
         private void InitializeComponent()
         {
-            this.Text = "GUI 1.1.7 - Vibrance & QuickRes";
+            this.Text = "GUI 1.1.8 - Vibrance & QuickRes";
             // Scales the hand-placed layout with the system DPI. Suspended until every control is added: a live form is
             // scaled the moment AutoScaleMode is set, and controls added after that would keep their 96-dpi pixels.
             this.SuspendLayout();
@@ -452,7 +452,7 @@ namespace GUI.Forms
             // System Tray
             // ==========================================
             var trayMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Utils.GreenMenuColors()) };
-            trayMenu.Items.Add("Open GUI 1.1.7", null, (s, e) => RestoreFromTray());
+            trayMenu.Items.Add("Open GUI 1.1.8", null, (s, e) => RestoreFromTray());
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (s, e) =>
             {
@@ -462,7 +462,7 @@ namespace GUI.Forms
 
             _notifyIcon = new NotifyIcon
             {
-                Text = "GUI 1.1.7",
+                Text = "GUI 1.1.8",
                 Icon = this.Icon,
                 ContextMenuStrip = trayMenu,
                 Visible = true
