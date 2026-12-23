@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using GUI.Engine;
 
 namespace GUI.Config
 {
@@ -12,14 +13,10 @@ namespace GUI.Config
         public int Vibrance { get; set; } = 50;
     }
 
-    public class GameProfile
+    // Everything that decides how the picture looks. A GameProfile is the look of the whole game; its Maps hold
+    // complete looks of their own (not differences), so changing the default never changes a map that was set up.
+    public class ColorLook
     {
-        [JsonPropertyName("name")]
-        public string Name { get; set; } = "";
-
-        [JsonPropertyName("path")]
-        public string Path { get; set; } = "";
-
         [JsonPropertyName("vibrance_enabled")]
         public bool VibranceEnabled { get; set; } = true;
 
@@ -43,6 +40,53 @@ namespace GUI.Config
         [JsonPropertyName("boost_enhanced")]
         public bool BoostEnhanced { get; set; } = false;
 
+        // Color filter, -100..100, 0 = off (see Engine.ColorTone)
+        [JsonPropertyName("temperature")]
+        public int Temperature { get; set; } = 0;
+
+        [JsonPropertyName("tint")]
+        public int Tint { get; set; } = 0;
+
+        [JsonPropertyName("picture_contrast")]
+        public int PictureContrast { get; set; } = 0;
+
+        [JsonIgnore]
+        public ColorTone Tone => ColorTone.Create(Temperature, Tint, PictureContrast);
+
+        // Whether the gamma ramp has anything to do for this look
+        [JsonIgnore]
+        public bool UsesRamp => GammaEnabled || BoostEnabled || !Tone.IsNeutral;
+
+        public void CopyLookFrom(ColorLook other)
+        {
+            VibranceEnabled = other.VibranceEnabled;
+            Vibrance = other.Vibrance;
+            GammaEnabled = other.GammaEnabled;
+            Gamma = other.Gamma;
+            BoostEnabled = other.BoostEnabled;
+            Boost = other.Boost;
+            BoostEnhanced = other.BoostEnhanced;
+            Temperature = other.Temperature;
+            Tint = other.Tint;
+            PictureContrast = other.PictureContrast;
+        }
+
+        public ColorLook CloneLook()
+        {
+            var copy = new ColorLook();
+            copy.CopyLookFrom(this);
+            return copy;
+        }
+    }
+
+    public class GameProfile : ColorLook
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = "";
+
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = "";
+
         // Read-only migration of the short-lived 3-way "boost_curve" picker (2026-11-21): its "Shoulder" is today's
         // Enhanced, its "Enhanced" is today's Classic, and its "Classic" curve no longer exists. Never written back.
         [JsonPropertyName("boost_curve")]
@@ -62,8 +106,41 @@ namespace GUI.Config
         [JsonPropertyName("cs2_antiflash_max_dim")]
         public int Cs2AntiFlashMaxDim { get; set; } = 100;
 
-        // Every field (all value types / strings), so callers never drop a setting by copying field by field
-        public GameProfile Clone() => (GameProfile)MemberwiseClone();
+        private Dictionary<string, ColorLook> _maps = new(StringComparer.OrdinalIgnoreCase);
+
+        // CS2 only: looks of single maps, by GSI map name ("de_mirage"). A map that is not listed uses the profile itself.
+        [JsonPropertyName("maps")]
+        public Dictionary<string, ColorLook> Maps
+        {
+            get => _maps;
+            set
+            {
+                var dict = new Dictionary<string, ColorLook>(StringComparer.OrdinalIgnoreCase);
+                if (value != null)
+                {
+                    foreach (var kvp in value)
+                    {
+                        string? map = Cs2GsiListener.NormalizeMapName(kvp.Key);
+                        if (map != null && kvp.Value != null) dict[map] = kvp.Value;
+                    }
+                }
+                _maps = dict;
+            }
+        }
+
+        // The look for `map` (null = menu / unknown): its own one when set up, else the profile's
+        public ColorLook ResolveLook(string? map) =>
+            map != null && _maps.TryGetValue(map, out var look) ? look : this;
+
+        // Every field, so callers never drop a setting by copying field by field. The map looks are copied too:
+        // sharing them would let an edit that is cancelled change the saved profile.
+        public GameProfile Clone()
+        {
+            var copy = (GameProfile)MemberwiseClone();
+            copy._maps = new Dictionary<string, ColorLook>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in _maps) copy._maps[kvp.Key] = kvp.Value.CloneLook();
+            return copy;
+        }
     }
 
     public class AppConfig
@@ -98,7 +175,7 @@ namespace GUI.Config
                 {
                     foreach (var kvp in value)
                     {
-                        dict[kvp.Key.ToLowerInvariant()] = kvp.Value;
+                        if (kvp.Value != null) dict[kvp.Key.ToLowerInvariant()] = kvp.Value;
                     }
                 }
                 _games = dict;

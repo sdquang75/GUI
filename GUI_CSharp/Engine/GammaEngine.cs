@@ -26,6 +26,7 @@ namespace GUI.Engine
         public double BlackBoost;
         public double Contrast;
         public bool EnhancedBoost;
+        public ColorTone Tone;
         public RAMP Ramp;
     }
 
@@ -64,11 +65,20 @@ namespace GUI.Engine
         private double _cachedCurveGamma = -1.0;
         private double _cachedCurveBoost = -1.0;
         private bool _cachedCurveEnhanced;
+        private ColorTone _cachedCurveTone;
+        // _cachedBaseCurve with the color tone applied, one per channel
+        private readonly double[] _cachedRed = new double[256];
+        private readonly double[] _cachedGreen = new double[256];
+        private readonly double[] _cachedBlue = new double[256];
 
         // Black Boost shape (see BlackBoostCurve). Kept across ApplyContrast calls,
         // so a black flash dims the same curve the profile applied.
         private bool _enhancedBoost;
         public bool EnhancedBoost => _enhancedBoost;
+
+        // Color filter of the current look, kept across ApplyContrast calls like the boost shape
+        private ColorTone _tone;
+        public ColorTone Tone => _tone;
 
         // Smaller than one GSI flashed step (1/255), so every real change is still applied
         private const double ContrastEpsilon = 0.001;
@@ -208,19 +218,26 @@ namespace GUI.Engine
         private void EnsureBaseCurve(double gamma, double blackBoost)
         {
             if (Math.Abs(_cachedCurveGamma - gamma) < 0.0001 && Math.Abs(_cachedCurveBoost - blackBoost) < 0.0001 &&
-                _cachedCurveEnhanced == _enhancedBoost)
+                _cachedCurveEnhanced == _enhancedBoost && _cachedCurveTone == _tone)
             {
                 return;
             }
 
+            var (gainR, gainG, gainB) = _tone.Gains();
             for (int i = 0; i < 256; i++)
             {
-                _cachedBaseCurve[i] = BlackBoostCurve.Evaluate(i / 255.0, gamma, blackBoost, _enhancedBoost);
+                double y = BlackBoostCurve.Evaluate(i / 255.0, gamma, blackBoost, _enhancedBoost);
+                _cachedBaseCurve[i] = y;
+                y = _tone.ApplyContrast(y);
+                _cachedRed[i] = y * gainR;
+                _cachedGreen[i] = y * gainG;
+                _cachedBlue[i] = y * gainB;
             }
 
             _cachedCurveGamma = gamma;
             _cachedCurveBoost = blackBoost;
             _cachedCurveEnhanced = _enhancedBoost;
+            _cachedCurveTone = _tone;
             _rejectedContrastCeiling = -1.0;
         }
 
@@ -232,6 +249,37 @@ namespace GUI.Engine
                 _enhancedBoost = enhanced;
             }
         }
+
+        /// <summary>Picks the color filter for the next ApplyCurve (it does not rewrite the LUT by itself).</summary>
+        public void SetTone(ColorTone tone)
+        {
+            lock (_lock)
+            {
+                _tone = tone;
+            }
+        }
+
+        // Ramp of the cached curve dimmed by `contrast`, with or without the color tone
+        private RAMP BuildCurveRamp(double contrast, bool withTone)
+        {
+            RAMP ramp = new RAMP();
+            // Instant 0ms Black Flash: all 256 entries are already 0, zero CPU math needed!
+            if (contrast < 0.001) return ramp;
+
+            double[] red = withTone ? _cachedRed : _cachedBaseCurve;
+            double[] green = withTone ? _cachedGreen : _cachedBaseCurve;
+            double[] blue = withTone ? _cachedBlue : _cachedBaseCurve;
+            for (int i = 0; i < 256; i++)
+            {
+                ramp.Red[i] = ToRampValue(red[i] * contrast);
+                ramp.Green[i] = ToRampValue(green[i] * contrast);
+                ramp.Blue[i] = ToRampValue(blue[i] * contrast);
+            }
+            return ramp;
+        }
+
+        private static ushort ToRampValue(double y) =>
+            (ushort)Math.Clamp((int)(Math.Clamp(y, 0.0, 1.0) * 65535.0 + 0.5), 0, 65535);
 
         private const int SM_CMONITORS = 80;
 
@@ -400,8 +448,8 @@ namespace GUI.Engine
                 _lastBlackBoost = Math.Clamp(blackBoost, 0.0, 1.0);
                 _lastContrast = Math.Clamp(contrast, 0.0, 1.0);
 
-                // If both gamma and boost are default identity and contrast is 1.0, reset
-                if (Math.Abs(_lastGamma - 2.20) < 0.01 && _lastBlackBoost < 0.001 && Math.Abs(_lastContrast - 1.0) < 0.001)
+                // If both gamma and boost are default identity, no color tone is set and contrast is 1.0, reset
+                if (_tone.IsNeutral && Math.Abs(_lastGamma - 2.20) < 0.01 && _lastBlackBoost < 0.001 && Math.Abs(_lastContrast - 1.0) < 0.001)
                 {
                     ResetToIdentity();
                     return true;
@@ -409,24 +457,7 @@ namespace GUI.Engine
 
                 EnsureBaseCurve(_lastGamma, _lastBlackBoost);
 
-                RAMP newRamp = new RAMP();
-                if (_lastContrast < 0.001)
-                {
-                    // Instant 0ms Black Flash: all 256 entries are already 0, zero CPU math needed!
-                }
-                else
-                {
-                    double c = _lastContrast;
-                    for (int i = 0; i < 256; i++)
-                    {
-                        double y = Math.Clamp(_cachedBaseCurve[i] * c, 0.0, 1.0);
-                        ushort val = (ushort)Math.Clamp((int)(y * 65535.0 + 0.5), 0, 65535);
-
-                        newRamp.Red[i] = val;
-                        newRamp.Green[i] = val;
-                        newRamp.Blue[i] = val;
-                    }
-                }
+                RAMP newRamp = BuildCurveRamp(_lastContrast, withTone: true);
 
                 _lastAppliedRamp = newRamp;
                 IsCustomActive = true;
@@ -434,30 +465,27 @@ namespace GUI.Engine
                 // Normal path: Attempt hardware LUT on all active displays.
                 // Skip the direct attempt when GDI recently rejected this (or a brighter) contrast for the same curve.
                 long nowTick = Environment.TickCount64;
-                bool knownRejected = _lastContrast < 0.50
+                // (never at full brightness, where a one-off failure must not drop the color tone for that long)
+                bool knownRejected = _lastContrast < 0.98
                     && _lastContrast <= _rejectedContrastCeiling
                     && nowTick - _rejectedContrastTick < RejectedContrastMemoMs;
 
                 bool success = !knownRejected && WriteCurveRamp(&newRamp);
-                if (!success && _lastContrast < 0.50)
+                if (!success && (_lastContrast < 0.50 || !_tone.IsNeutral))
                 {
                     // Fallback: If 0-contrast was rejected by Windows GDI (GdiIcmGammaRange not yet set),
-                    // clamp to 0.50 (the lowest contrast allowed without registry unlock)
-                    RAMP fallbackRamp = new RAMP();
-                    for (int i = 0; i < 256; i++)
-                    {
-                        double y = Math.Clamp(_cachedBaseCurve[i] * 0.50, 0.0, 1.0);
-                        ushort val = (ushort)Math.Clamp((int)(y * 65535.0 + 0.5), 0, 65535);
-
-                        fallbackRamp.Red[i] = val;
-                        fallbackRamp.Green[i] = val;
-                        fallbackRamp.Blue[i] = val;
-                    }
+                    // clamp to 0.50 (the lowest contrast allowed without registry unlock). Without the color tone,
+                    // whose lowered channels can fall out of the allowed range on their own.
+                    RAMP fallbackRamp = BuildCurveRamp(Math.Max(_lastContrast, 0.50), withTone: false);
                     success = WriteCurveRamp(&fallbackRamp);
                     if (success)
                     {
                         _lastAppliedRamp = fallbackRamp;
-                        if (!knownRejected)
+                        if (!knownRejected && _lastContrast >= 0.50)
+                        {
+                            Program.Log("GammaEngine.ApplyCurve: Windows rejected the color tone (GdiIcmGammaRange locked?) -> applied without it.");
+                        }
+                        if (!knownRejected && _lastContrast < 0.98)
                         {
                             // HW LUT works, only this low contrast was out of GDI's allowed range
                             _rejectedContrastCeiling = Math.Max(_rejectedContrastCeiling, _lastContrast);
@@ -477,7 +505,7 @@ namespace GUI.Engine
                 // seamlessly engage DWM Compositor Shader Engine!
                 if (ActiveMode != GammaPipelineMode.DwmCompositor)
                 {
-                    Program.Log($"GammaEngine.ApplyCurve: Hardware LUT failed -> falling back to DwmShaderColorEngine.");
+                    Program.Log($"GammaEngine.ApplyCurve: Hardware LUT failed -> falling back to DwmShaderColorEngine (no color tone there).");
                 }
                 ActiveMode = GammaPipelineMode.DwmCompositor;
                 return DwmShaderColorEngine.SetGammaAndBoost(_lastGamma, _lastBlackBoost, _lastContrast);
@@ -556,8 +584,10 @@ namespace GUI.Engine
             }
         }
 
-        // Whether the LUT loaded on the target monitor (primary when none) matches `expected`, compared on the
-        // red channel's mid-grey, the level an override or a dropped write moves the most. null = cannot be read.
+        // Whether the LUT loaded on the target monitor (primary when none) matches `expected`, compared in the
+        // shadows, at mid-grey and in the highlights: a contrast filter pivots on mid-grey, and a gamma can cancel a
+        // boost there. Green / blue only when the ramp itself is colored, so blue-light filters (which lower
+        // them) are left alone as before. null = cannot be read.
         private bool? ReadBackMatches(RAMP* expected)
         {
             string? target = _targetDisplay;
@@ -576,7 +606,19 @@ namespace GUI.Engine
             {
                 RAMP current;
                 if (!GetDeviceGammaRamp(hdc, &current)) return null;
-                return Math.Abs(current.Red[128] - expected->Red[128]) <= 800;
+                bool neutral = _tone.IsNeutral;
+                // Filters can be subtle (contrast 10 moves no entry by more than ~440)
+                int tolerance = neutral ? 800 : 400;
+                bool colored = expected->Red[201] != expected->Green[201] || expected->Red[201] != expected->Blue[201];
+                ReadOnlySpan<int> levels = stackalloc int[] { 54, 128, 201 };
+                foreach (int i in levels)
+                {
+                    if (Math.Abs(current.Red[i] - expected->Red[i]) > tolerance) return false;
+                    if (!colored) continue;
+                    if (Math.Abs(current.Green[i] - expected->Green[i]) > tolerance ||
+                        Math.Abs(current.Blue[i] - expected->Blue[i]) > tolerance) return false;
+                }
+                return true;
             }
             finally
             {
@@ -593,6 +635,7 @@ namespace GUI.Engine
                 _lastGamma = 2.20;
                 _lastBlackBoost = 0.0;
                 _lastContrast = 1.0;
+                _tone = default;
                 ActiveMode = GammaPipelineMode.HardwareLut;
 
                 ResetHardwareLutOnly();
@@ -635,6 +678,7 @@ namespace GUI.Engine
                     BlackBoost = _lastBlackBoost,
                     Contrast = _lastContrast,
                     EnhancedBoost = _enhancedBoost,
+                    Tone = _tone,
                     Ramp = _lastAppliedRamp
                 };
             }
@@ -650,6 +694,7 @@ namespace GUI.Engine
                 if (state.WasActive)
                 {
                     _lastAppliedRamp = state.Ramp;
+                    _tone = state.Tone;
                     _lastGamma = state.Gamma;
                     _lastBlackBoost = state.BlackBoost;
                     _lastContrast = state.Contrast > 0 ? state.Contrast : 1.0;

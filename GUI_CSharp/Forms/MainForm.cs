@@ -90,6 +90,7 @@ namespace GUI.Forms
             _observer = new ActiveWindowObserver();
             _gsiListener = new Cs2GsiListener(_config.Cs2GsiPort);
             _gsiListener.StateUpdated += OnCs2GsiStateUpdated;
+            _gsiListener.MapChanged += OnCs2MapChanged;
             _gsiListener.Start();
 
             DisplayEngine.CaptureInitialResolution();
@@ -117,6 +118,7 @@ namespace GUI.Forms
                     // The exit watcher reports the exit itself; polling the process is only the fallback without one
                     if (_gameExitWatcher == null && !IsCurrentGameRunning())
                     {
+                        ForgetMapOfExitedGame();
                         ResetToDesktop();
                         return;
                     }
@@ -184,7 +186,7 @@ namespace GUI.Forms
 
         private void InitializeComponent()
         {
-            this.Text = "GUI 1.1.5 - Vibrance & QuickRes";
+            this.Text = "GUI 1.1.6 - Vibrance & QuickRes";
             this.ClientSize = new Size(722, 500);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -252,7 +254,7 @@ namespace GUI.Forms
                 TextAlign = ContentAlignment.MiddleRight
             };
 
-            _tbDesktopVib = new TrackBar
+            _tbDesktopVib = new Utils.StepTrackBar
             {
                 Minimum = 0,
                 Maximum = 100,
@@ -449,7 +451,7 @@ namespace GUI.Forms
             // System Tray
             // ==========================================
             var trayMenu = new ContextMenuStrip();
-            trayMenu.Items.Add("Open GUI 1.1.5", null, (s, e) => RestoreFromTray());
+            trayMenu.Items.Add("Open GUI 1.1.6", null, (s, e) => RestoreFromTray());
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (s, e) =>
             {
@@ -459,7 +461,7 @@ namespace GUI.Forms
 
             _notifyIcon = new NotifyIcon
             {
-                Text = "GUI 1.1.5",
+                Text = "GUI 1.1.6",
                 Icon = this.Icon,
                 ContextMenuStrip = trayMenu,
                 Visible = true
@@ -949,6 +951,37 @@ namespace GUI.Forms
             catch { }
         }
 
+        // Look of the running game: with CS2, the one of the map being played when it has its own
+        private ColorLook CurrentLook(string exe, GameProfile prof) =>
+            string.Equals(exe, "cs2.exe", StringComparison.OrdinalIgnoreCase) ? prof.ResolveLook(_gsiListener.CurrentMap) : prof;
+
+        // Look last put on screen (UI thread only), so a map change between two maps without their own look does nothing
+        private ColorLook? _appliedLook;
+
+        // GSI threads. CS2 not in focus: nothing to do, ApplyGameProfile picks the map's look on the way back.
+        private void OnCs2MapChanged()
+        {
+            if (this.IsDisposed || _isCleanedUp || !this.IsHandleCreated) return;
+            try
+            {
+                this.BeginInvoke((MethodInvoker)delegate
+                {
+                    if (this.IsDisposed || _isCleanedUp) return;
+                    string? exe = _currentGameExe;
+                    var prof = _currentGameProfile;
+                    if (exe != null && prof != null && !ReferenceEquals(CurrentLook(exe, prof), _appliedLook))
+                    {
+                        ApplyGameProfile(exe, prof);
+                    }
+                    else
+                    {
+                        UpdateObserverStatus();
+                    }
+                });
+            }
+            catch { }
+        }
+
         private void ApplyGameProfile(string exe, GameProfile prof, int pid = 0, IntPtr hwnd = default)
         {
             if (_isCleanedUp) return;
@@ -968,18 +1001,21 @@ namespace GUI.Forms
             // and vibrance all land on it
             string? target = EffectTarget(GameWindow());
             _gammaEngine.SetTargetDisplay(target);
-            _vibrance.Apply(prof.VibranceEnabled ? prof.Vibrance : _config.Desktop.Vibrance, target);
+            ColorLook look = CurrentLook(exe, prof);
+            _appliedLook = look;
+            _vibrance.Apply(look.VibranceEnabled ? look.Vibrance : _config.Desktop.Vibrance, target);
 
-            double g = prof.GammaEnabled ? prof.Gamma : 2.20;
-            double b = prof.BoostEnabled ? (prof.Boost / 100.0) : 0.0;
-            _gammaEngine.SetEnhancedBoost(prof.BoostEnhanced);
+            double g = look.GammaEnabled ? look.Gamma : 2.20;
+            double b = look.BoostEnabled ? (look.Boost / 100.0) : 0.0;
+            _gammaEngine.SetEnhancedBoost(look.BoostEnhanced);
+            _gammaEngine.SetTone(look.Tone);
             if (string.Equals(exe, "cs2.exe", StringComparison.OrdinalIgnoreCase))
             {
                 // Re-applied mid-flash (focus / display change): keep the black flash dim instead of resetting it
                 // (no flash: contrast is 1.0 and this equals ApplyCurve / Restore)
                 _gammaEngine.ApplyCurveKeepingContrast(g, b);
             }
-            else if (prof.GammaEnabled || prof.BoostEnabled)
+            else if (look.UsesRamp)
             {
                 _gammaEngine.ApplyCurve(g, b);
             }
@@ -992,8 +1028,8 @@ namespace GUI.Forms
             _gammaEnforceTimer?.Start();
 
             // Counteract DirectX / GPU driver swapchain reset when Alt-Tabbing back into exclusive fullscreen
-            ScheduleReapply(exe, prof, 150);
-            ScheduleReapply(exe, prof, 350);
+            ScheduleReapply(exe, 150);
+            ScheduleReapply(exe, 350);
 
             UpdateObserverStatus();
         }
@@ -1043,6 +1079,11 @@ namespace GUI.Forms
             _gameExitWatcher = null;
         }
 
+        private void ForgetMapOfExitedGame()
+        {
+            if (string.Equals(_currentGameExe, "cs2.exe", StringComparison.OrdinalIgnoreCase)) _gsiListener.ClearMap();
+        }
+
         // Thread pool callback of the exit watcher
         private void OnGameProcessExited(int pid)
         {
@@ -1055,6 +1096,7 @@ namespace GUI.Forms
                     // Another game (or the desktop) may have taken over meanwhile
                     if (_currentGameExe == null || _currentGamePid != pid) return;
                     Program.Log($"{_currentGameExe} (PID {pid}) exited -> desktop settings.");
+                    ForgetMapOfExitedGame();
                     ResetToDesktop();
                 });
             }
@@ -1096,7 +1138,11 @@ namespace GUI.Forms
         {
             if (this.IsDisposed || _isCleanedUp) return;
             string text = EngineStatusText();
-            if (_gsiListener.IsCs2Connected) text += " • CS2 GSI Active";
+            if (_gsiListener.IsCs2Connected)
+            {
+                string? map = _gsiListener.CurrentMap;
+                text += map == null ? " • CS2 GSI Active" : $" • CS2: {map}";
+            }
             if (_lblObserverStatus.Text != text) _lblObserverStatus.Text = text;
             _lblObserverStatus.ForeColor = Color.FromArgb(22, 163, 74);
         }
@@ -1161,6 +1207,12 @@ namespace GUI.Forms
 
             // 1. CRITICAL PATH: Apply contrast immediately to GPU hardware (0.00ms delay!)
             bool applied = _gammaEngine.ApplyContrast(effectiveContrast);
+            // The UI thread may have left CS2 between the check above and this write: do not leave the desktop dimmed
+            if (effectiveContrast < 0.999 &&
+                !string.Equals(_currentGameExe, "cs2.exe", StringComparison.OrdinalIgnoreCase) && !IsForegroundCs2())
+            {
+                _gammaEngine.ApplyContrast(1.0);
+            }
             LogGsiGate("applying");
 
             // 2. NON-CRITICAL PATH: Log state changes asynchronously (only if debug logging is explicitly enabled)
@@ -1220,7 +1272,8 @@ namespace GUI.Forms
             }
         }
 
-        private void ScheduleReapply(string exe, GameProfile prof, int delayMs)
+        // Reads the look when it fires: the map (or the saved profile) may have changed since it was scheduled
+        private void ScheduleReapply(string exe, int delayMs)
         {
             Task.Delay(delayMs).ContinueWith(_ =>
             {
@@ -1232,11 +1285,13 @@ namespace GUI.Forms
                         if (this.IsDisposed || _isCleanedUp) return;
                         if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
                         {
-                            if (prof.VibranceEnabled)
+                            var look = _appliedLook;
+                            if (look == null) return;
+                            if (look.VibranceEnabled)
                             {
-                                _vibrance.Apply(prof.Vibrance, _gammaEngine.TargetDisplay);
+                                _vibrance.Apply(look.Vibrance, _gammaEngine.TargetDisplay);
                             }
-                            if (prof.GammaEnabled || prof.BoostEnabled)
+                            if (look.UsesRamp)
                             {
                                 _gammaEngine.EnforceIfNeeded();
                             }
@@ -1254,6 +1309,7 @@ namespace GUI.Forms
             _currentGamePid = 0;
             _currentGameHwnd = IntPtr.Zero;
             _currentGameProfile = null;
+            _appliedLook = null;
             StopWatchingGameProcess();
             _gammaEnforceTimer?.Stop();
             _vibrance.Restore();

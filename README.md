@@ -2,3 +2,9 @@
 # GUI 
 
 A super lightweight, native C# .NET 8 WinForms application, a superior replacement for vibranceGUI, supporting multi-GPU, Gamma, and Black Boost.
+
+## Color filter and per-map colors (CS2)
+
+- **Color** (every game): Temperature, Tint and Contrast on top of Vibrance, Gamma and Black Boost, with a few presets to start from.
+- **Per map** (CS2): in the cs2.exe profile pick a map, tick *Own colors for this map* and set it up. The colors switch by themselves when the map changes; other maps and the main menu use the default. Needs the CS2 **Setup** (GSI config).
+- Everything goes through the gamma ramp and the driver's (or on Intel / AMD, Windows') vibrance, nothing touches the game. While Windows blocks the gamma ramp (e.g. HDR), Temperature / Tint / Contrast are not applied.

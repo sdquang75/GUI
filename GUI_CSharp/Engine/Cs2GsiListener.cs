@@ -79,6 +79,33 @@ namespace GUI.Engine
         /// </summary>
         public event Action<double, double, bool, string?>? StateUpdated;
 
+        // How long packets must come without a map before it counts as left (main menu): one incomplete packet
+        // must not flip the picture back to the default look and forth again
+        private const long MapLostMs = 2000;
+        // No packet at all for this long: CS2 was closed (it sends a heartbeat every second)
+        private const double MapStaleSeconds = 10.0;
+        private string? _rawMapName;
+        private long _mapMissingSince = -1;
+        private volatile string? _currentMap;
+
+        /// <summary>Map being played, normalized ("de_mirage"); null in the main menu or without CS2.</summary>
+        public string? CurrentMap => _currentMap;
+
+        /// <summary>
+        /// Fired when CurrentMap changed. Runs on the GSI receive or watchdog thread and carries no value: handlers
+        /// must hand over to their own thread, not block, and read CurrentMap there.
+        /// </summary>
+        public event Action? MapChanged;
+
+        /// <summary>"workshop/123456/de_Cache" -> "de_cache"; null when nothing is left.</summary>
+        public static string? NormalizeMapName(string? raw)
+        {
+            if (raw == null) return null;
+            string name = raw.Trim().TrimEnd('/', '\\');
+            name = name.Substring(name.LastIndexOfAny(new[] { '/', '\\' }) + 1).Trim().ToLowerInvariant();
+            return name.Length == 0 ? null : name;
+        }
+
         public Cs2GsiListener(int port = 23456)
         {
             Port = port;
@@ -396,12 +423,15 @@ namespace GUI.Engine
         {
             state = default;
             bool shouldNotify = false;
+            bool mapChanged = false;
 
             lock (_syncLock)
             {
                 try
                 {
                     _lastPacketTime = DateTime.UtcNow;
+                    // Before the player check below: packets from the main menu may have no player state
+                    mapChanged = TrackMap(root, Environment.TickCount64);
 
                     if (!_hasLoggedFirstConnection &&
                         root.TryGetProperty("provider", out var provElem) &&
@@ -413,18 +443,16 @@ namespace GUI.Engine
 
                     // CRITICAL: If this packet is purely map/round/heartbeat info without player state,
                     // do not falsely overwrite player's flashed status with 0!
-                    if (!TryReadPlayerState(root, out double flashedFraction, out double smokedFraction, out string? rawFlashed))
+                    if (TryReadPlayerState(root, out double flashedFraction, out double smokedFraction, out string? rawFlashed))
                     {
-                        return false;
+                        // Always enable Black Flash even when dead (health == 0) or spectating others
+                        _lastFlashed = flashedFraction;
+                        _lastSmoked = smokedFraction;
+                        _lastFlashUpdateTime = DateTime.UtcNow;
+
+                        state = new GsiState(flashedFraction, smokedFraction, true, rawFlashed);
+                        shouldNotify = true;
                     }
-
-                    // Always enable Black Flash even when dead (health == 0) or spectating others
-                    _lastFlashed = flashedFraction;
-                    _lastSmoked = smokedFraction;
-                    _lastFlashUpdateTime = DateTime.UtcNow;
-
-                    state = new GsiState(flashedFraction, smokedFraction, true, rawFlashed);
-                    shouldNotify = true;
                 }
                 catch (JsonException) { }
                 catch (Exception ex)
@@ -433,7 +461,67 @@ namespace GUI.Engine
                 }
             }
 
+            if (mapChanged) NotifyMapChanged();
             return shouldNotify;
+        }
+
+        // Follows map.name; true when CurrentMap changed. Call under _syncLock.
+        // Compared as raw JSON first, so the packets of a running match cost no string.
+        private bool TrackMap(JsonElement root, long nowMs)
+        {
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("map", out var mapElem) && mapElem.ValueKind == JsonValueKind.Object &&
+                mapElem.TryGetProperty("name", out var nameElem) && nameElem.ValueKind == JsonValueKind.String)
+            {
+                if (_rawMapName != null && nameElem.ValueEquals(_rawMapName))
+                {
+                    _mapMissingSince = -1;
+                    return false;
+                }
+
+                // Undecodable name (invalid UTF-8): treated as no map, it must not cost the packet its flash state
+                string? raw = null;
+                try { raw = nameElem.GetString(); } catch (InvalidOperationException) { }
+                string? map = NormalizeMapName(raw);
+                if (map != null)
+                {
+                    _mapMissingSince = -1;
+                    _rawMapName = raw;
+                    if (map == _currentMap) return false;
+                    _currentMap = map;
+                    return true;
+                }
+            }
+
+            if (_currentMap == null) return false;
+            if (_mapMissingSince < 0)
+            {
+                _mapMissingSince = nowMs;
+                return false;
+            }
+            return nowMs - _mapMissingSince >= MapLostMs && ForgetMap();
+        }
+
+        /// <summary>CS2 exited: the next launch must not start with the last map. Raises no MapChanged.</summary>
+        public void ClearMap()
+        {
+            lock (_syncLock) ForgetMap();
+        }
+
+        private bool ForgetMap()
+        {
+            _rawMapName = null;
+            _mapMissingSince = -1;
+            if (_currentMap == null) return false;
+            _currentMap = null;
+            return true;
+        }
+
+        private void NotifyMapChanged()
+        {
+            Program.Log($"Cs2GsiListener: map -> {_currentMap ?? "none"}");
+            try { MapChanged?.Invoke(); }
+            catch (Exception ex) { Program.Log($"Cs2GsiListener MapChanged error: {ex.Message}"); }
         }
 
         // player.state of a packet, without touching any listener state (also used by the warm-up).
@@ -517,8 +605,14 @@ namespace GUI.Engine
         private void OnWatchdogTick(object? state)
         {
             bool needReset = false;
+            bool mapLost = false;
             lock (_syncLock)
             {
+                if (_currentMap != null && (DateTime.UtcNow - _lastPacketTime).TotalSeconds > MapStaleSeconds)
+                {
+                    mapLost = ForgetMap();
+                }
+
                 if (_lastFlashed > 0.001 || _lastSmoked > 0.001)
                 {
                     if ((DateTime.UtcNow - _lastFlashUpdateTime).TotalSeconds > 2.0)
@@ -530,6 +624,7 @@ namespace GUI.Engine
                 }
             }
 
+            if (mapLost) NotifyMapChanged();
             if (needReset)
             {
                 StateUpdated?.Invoke(0.0, 0.0, false, null);

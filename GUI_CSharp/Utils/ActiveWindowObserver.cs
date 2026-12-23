@@ -127,6 +127,14 @@ namespace GUI.Utils
             }
             else if (eventType == EVENT_SYSTEM_MINIMIZEEND)
             {
+                // A window can be restored without getting the focus (Win+Shift+M, a second monitor): that is not an
+                // app switch. The foreground may still be settling, so look again shortly.
+                if (hwnd != GetForegroundWindow())
+                {
+                    ScheduleDelayedForegroundCheck(60, hwnd);
+                    ScheduleDelayedForegroundCheck(180, hwnd);
+                    return;
+                }
                 // When a window restores from minimized state, enforce notification even if exe matches
                 CheckForegroundWindow(hwnd, forceNotify: true);
             }
@@ -151,7 +159,8 @@ namespace GUI.Utils
             return false;
         }
 
-        private void ScheduleDelayedForegroundCheck(int delayMs)
+        // restoredHwnd: window just restored; if it did get the focus, it is announced even when already recorded
+        private void ScheduleDelayedForegroundCheck(int delayMs, IntPtr restoredHwnd = default)
         {
             var cts = _delayedCts;
             if (cts == null || cts.IsCancellationRequested || !IsRunning) return;
@@ -164,7 +173,7 @@ namespace GUI.Utils
                     IntPtr fg = GetForegroundWindow();
                     if (fg != IntPtr.Zero && !IsTransientShellWindow(fg))
                     {
-                        CheckForegroundWindow(fg, forceNotify: false);
+                        CheckForegroundWindow(fg, forceNotify: fg == restoredHwnd);
                     }
                 }
                 catch { }
