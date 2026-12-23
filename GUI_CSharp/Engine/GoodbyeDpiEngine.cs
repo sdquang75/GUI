@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace GUI.Engine
@@ -90,6 +91,84 @@ namespace GUI.Engine
                 Description = "• Full Mode -5 with Yandex DNS redirection on port 1253.\n• Bypasses strict DNS + DPI blocks (note: --auto-ttl may affect git push over HTTPS)."
             }
         };
+
+        // Exit codes of the elevated helper ("--goodbyedpi-op"), the only thing it can report back to the GUI
+        private const int ExitFailed = 1;
+        private const int ExitFilesMissing = 10;
+        private const int ExitStoppedEarly = 11;
+        private const int ExitDriverBlocked = 12;
+
+        private static int _lastStartError = ExitFailed;
+        public static int HelperExitCode(bool success) => success ? 0 : _lastStartError;
+
+        private static string ErrorText(int code) => code switch
+        {
+            ExitFilesMissing => "GoodbyeDPI files are missing or blocked. Check your antivirus quarantine.",
+            ExitStoppedEarly => "GoodbyeDPI closed right after starting. Try another mode.",
+            ExitDriverBlocked => "The WinDivert driver did not start. Antivirus, an anti-cheat or Windows may be blocking it.",
+            _ => $"Operation failed (exit code {code})."
+        };
+
+        // Name the bundled WinDivert.dll registers its driver under
+        private const string DriverService = "WinDivert1.4";
+        private const int DriverStartTimeoutMs = 5000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SERVICE_STATUS
+        {
+            public uint ServiceType, CurrentState, ControlsAccepted, Win32ExitCode, ServiceSpecificExitCode, CheckPoint, WaitHint;
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenServiceW(IntPtr manager, string name, uint access);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool QueryServiceStatus(IntPtr service, out SERVICE_STATUS status);
+        [DllImport("advapi32.dll")]
+        private static extern bool CloseServiceHandle(IntPtr handle);
+
+        private const uint SC_MANAGER_CONNECT = 0x1;
+        private const uint SERVICE_QUERY_STATUS = 0x4;
+        private const uint SERVICE_RUNNING = 4;
+        private const int ERROR_SERVICE_DOES_NOT_EXIST = 1060;
+
+        // null = Windows would not say
+        private static bool? IsDriverRunning()
+        {
+            IntPtr manager = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+            if (manager == IntPtr.Zero) return null;
+            IntPtr service = IntPtr.Zero;
+            try
+            {
+                service = OpenServiceW(manager, DriverService, SERVICE_QUERY_STATUS);
+                if (service == IntPtr.Zero)
+                {
+                    return Marshal.GetLastWin32Error() == ERROR_SERVICE_DOES_NOT_EXIST ? false : null;
+                }
+                return QueryServiceStatus(service, out var status) ? status.CurrentState == SERVICE_RUNNING : null;
+            }
+            finally
+            {
+                if (service != IntPtr.Zero) CloseServiceHandle(service);
+                CloseServiceHandle(manager);
+            }
+        }
+
+        // A running process proves nothing: when the driver is blocked, goodbyedpi sleeps 20 s before it exits.
+        // 0 once the driver runs, else the error code.
+        private static int WaitUntilWorking(Func<bool> processAlive)
+        {
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                Thread.Sleep(250);
+                // Gone after seconds without a driver: the watchdog gave up on the same check a moment earlier
+                if (!processAlive()) return sw.ElapsedMilliseconds > 3000 ? ExitDriverBlocked : ExitStoppedEarly;
+                if (IsDriverRunning() != false) return 0;
+                if (sw.ElapsedMilliseconds > DriverStartTimeoutMs) return ExitDriverBlocked;
+            }
+        }
 
         private static EventWaitHandle? _stopEvent;
         private static EventWaitHandle? _reloadEvent;
@@ -327,10 +406,9 @@ namespace GUI.Engine
             EnsureEventsInitialized(currentPid);
 
             // 1. Signal the elevated watchdog to reload goodbyedpi.exe with the new mode (no UAC prompt)
-            if (_startedBySession && TrySignalWatchdogReload())
-            {
-                return (true, $"Switched active mode to {preset.ShortLabel}.");
-            }
+            int? reload = _startedBySession ? TrySignalWatchdogReload() : null;
+            if (reload == 0) return (true, $"Switched active mode to {preset.ShortLabel}.");
+            if (reload != null) return (false, ErrorText(reload.Value));
 
             // 2. No watchdog handled it (e.g. goodbyedpi started outside this session): restart it ourselves.
             // The restarted process gets this session's watchdog, so from here on it stops on GUI exit.
@@ -392,7 +470,7 @@ namespace GUI.Engine
 
                 return proc.ExitCode == 0
                     ? (true, "")
-                    : (false, $"Operation failed (exit code {proc.ExitCode}).");
+                    : (false, ErrorText(proc.ExitCode));
             }
             catch (System.ComponentModel.Win32Exception wEx) when (wEx.NativeErrorCode == 1223)
             {
@@ -442,7 +520,8 @@ namespace GUI.Engine
             return pids;
         }
 
-        private static bool TrySignalWatchdogReload()
+        // null = no watchdog took the signal, 0 = switched, else the error code of the new process
+        private static int? TrySignalWatchdogReload()
         {
             try
             {
@@ -476,19 +555,17 @@ namespace GUI.Engine
                         var currentPids = GetRunningProcessIds();
                         if (currentPids.Count > 0 && !currentPids.Overlaps(oldPids))
                         {
-                            Thread.Sleep(250);
-                            return IsRunning();
+                            return WaitUntilWorking(IsRunning);
                         }
                     }
 
                     // Nobody consumed it: clear it so a watchdog started later does not reload out of the blue
                     _reloadEvent.Reset();
                     Program.Log("GoodbyeDpiEngine: reload signal not handled (no watchdog for this session).");
-                    return false;
                 }
             }
             catch { }
-            return false;
+            return null;
         }
 
         private static bool TrySignalWatchdogStop()
@@ -570,12 +647,25 @@ namespace GUI.Engine
 
         private static bool StartGoodbyeDpiProcess(GoodbyeDpiPreset preset, out string errorMessage)
         {
-            errorMessage = "";
-            string? exePath = ResolveExecutablePath();
-            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            int error = StartAndVerify(preset);
+            errorMessage = error == 0 ? "" : ErrorText(error);
+            if (error != 0)
             {
-                errorMessage = "goodbyedpi.exe not found.";
-                return false;
+                _lastStartError = error;
+                Program.Log($"GoodbyeDpiEngine: start of '{preset.Id}' failed: {errorMessage}");
+            }
+            return error == 0;
+        }
+
+        private static int StartAndVerify(GoodbyeDpiPreset preset)
+        {
+            string? exePath = ResolveExecutablePath();
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return ExitFilesMissing;
+
+            string dir = Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            if (!File.Exists(Path.Combine(dir, "WinDivert.dll")) || !File.Exists(Path.Combine(dir, "WinDivert64.sys")))
+            {
+                return ExitFilesMissing;
             }
 
             try
@@ -584,32 +674,32 @@ namespace GUI.Engine
                 {
                     FileName = exePath,
                     Arguments = preset.Arguments,
-                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory,
+                    WorkingDirectory = dir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
 
                 using var proc = Process.Start(psi);
-                if (proc == null)
-                {
-                    errorMessage = "Failed to launch goodbyedpi.exe.";
-                    return false;
-                }
+                if (proc == null) return ExitFailed;
 
-                Thread.Sleep(250);
-                if (proc.HasExited)
+                int error = WaitUntilWorking(() => !proc.HasExited);
+                if (error == ExitDriverBlocked)
                 {
-                    errorMessage = $"goodbyedpi.exe exited immediately (code {proc.ExitCode}).";
-                    return false;
+                    try { proc.Kill(); proc.WaitForExit(3000); } catch { }
                 }
-
-                return true;
+                return error;
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                // e.g. 225: antivirus refused to let the file run
+                Program.Log($"GoodbyeDpiEngine: cannot launch goodbyedpi.exe: {ex.Message}");
+                return ExitFilesMissing;
             }
             catch (Exception ex)
             {
-                errorMessage = $"Failed to start GoodbyeDPI: {ex.Message}";
-                return false;
+                Program.Log($"GoodbyeDpiEngine: cannot launch goodbyedpi.exe: {ex.Message}");
+                return ExitFailed;
             }
         }
 
@@ -823,22 +913,20 @@ namespace GUI.Engine
         {
             KillGoodbyeDpiProcessOnly();
 
-            foreach (var svc in new[] { "WinDivert", "WinDivert1.4" })
+            // Only our driver: plain "WinDivert" is version 2.x, used by other tools such as zapret
+            try
             {
-                try
+                using var sc = Process.Start(new ProcessStartInfo
                 {
-                    using var sc = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "sc.exe",
-                        Arguments = $"stop {svc}",
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    });
-                    sc?.WaitForExit(1500);
-                }
-                catch { }
+                    FileName = "sc.exe",
+                    Arguments = $"stop {DriverService}",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                sc?.WaitForExit(1500);
             }
+            catch { }
         }
     }
 }

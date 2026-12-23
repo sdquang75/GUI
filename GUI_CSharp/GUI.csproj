@@ -3,6 +3,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- Also starts on PCs that only have a newer .NET Desktop Runtime -->
+    <RollForward>Major</RollForward>
     <Nullable>enable</Nullable>
     <NoWarn>CS8618</NoWarn>
     <UseWindowsForms>true</UseWindowsForms>

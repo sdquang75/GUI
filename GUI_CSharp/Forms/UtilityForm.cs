@@ -24,7 +24,10 @@ namespace GUI.Forms
             _config = config ?? ConfigManager.Load();
 
             this.Text = "Utility";
-            this.Size = new Size(460, 325);
+            this.SuspendLayout(); // until every control is added, or nothing gets scaled (see MainForm)
+            this.AutoScaleDimensions = new SizeF(96F, 96F);
+            this.AutoScaleMode = AutoScaleMode.Dpi;
+            this.ClientSize = new Size(444, 300);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -34,6 +37,7 @@ namespace GUI.Forms
             this.Icon = Utils.IconHelper.GetAppIcon();
 
             InitializeComponent();
+            Utils.LayoutScaling.Finish(this);
             LoadSelectedMode();
             UpdateToggleUi();
 
@@ -54,7 +58,7 @@ namespace GUI.Forms
             {
                 Text = "GoodbyeDPI — Deep Packet Inspection Bypass",
                 Location = new Point(12, 10),
-                Size = new Size(420, 262)
+                Size = new Size(420, 276)
             };
 
             var lblStatusPrompt = new Label
@@ -118,7 +122,7 @@ namespace GUI.Forms
             {
                 Text = "Ready",
                 Location = new Point(12, 146),
-                Size = new Size(394, 20),
+                Size = new Size(394, 34), // two lines: error messages say what to check
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point)
             };
@@ -126,7 +130,7 @@ namespace GUI.Forms
             _lblDescription = new Label
             {
                 Text = "",
-                Location = new Point(12, 170),
+                Location = new Point(12, 184),
                 Size = new Size(394, 82),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point)

@@ -52,7 +52,8 @@ namespace GUI.Forms
         };
         private ComboBox? _cbMap;
         private CheckBox? _chkOwnLook;
-        private Button? _btnDeleteMap;
+        private LinkLabel? _lnkDeleteMap;
+        private Panel _content;
         private LinkLabel? _lblNowPlaying;
         private string? _playingMap = null;
         private Label? _lblMapLocked;
@@ -135,7 +136,10 @@ namespace GUI.Forms
             int btnY = separatorY + 10;
             int clientH = btnY + 30 + 12;
 
-            // Scale the hand-placed layout with the system DPI, otherwise larger fonts overlap fixed positions
+            // Scale the hand-placed layout with the system DPI, otherwise larger fonts overlap fixed positions.
+            // Layout stays suspended until every control is added: setting AutoScaleMode on a live form scales it on
+            // the spot, while it is still empty, and nothing added later would be scaled.
+            this.SuspendLayout();
             this.AutoScaleDimensions = new SizeF(96F, 96F);
             this.AutoScaleMode = AutoScaleMode.Dpi;
             this.ClientSize = new Size(clientW, clientH);
@@ -146,6 +150,10 @@ namespace GUI.Forms
             this.BackColor = Color.FromArgb(243, 244, 246);
             this.Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
             this.Icon = Utils.IconHelper.GetAppIcon();
+
+            // Settings scroll when the screen is too low for them (OnLoad); the buttons below always stay in view
+            _content = new Panel { Dock = DockStyle.Fill };
+            var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = clientH - separatorY };
 
             // Group 1: In-game Vibrance Level
             int vibH = isCs2 ? 92 : 100;
@@ -367,7 +375,7 @@ namespace GUI.Forms
             (_tbTemperature, _lblTemperatureVal) = AddColorRow("Temperature", 60, trackH, tip, "Left: cooler (less red). Right: warmer (less blue).");
             (_tbTint, _lblTintVal) = AddColorRow("Tint", 102, trackH, tip, "Left: greener. Right: more magenta.");
             (_tbPictureContrast, _lblPictureContrastVal) = AddColorRow("Contrast", 144, trackH, tip, "Midtone contrast. Shadows, black and white stay where they are.");
-            this.Controls.Add(_gbColor);
+            _content.Controls.Add(_gbColor);
 
             if (isCs2) BuildMapRow(leftColX, contentW);
 
@@ -452,7 +460,7 @@ namespace GUI.Forms
                 _gbAntiFlash.Controls.Add(_btnSetup);
                 _gbAntiFlash.Controls.Add(_lblSetupStatus);
                 _gbAntiFlash.Controls.Add(_lblGsiConnection);
-                this.Controls.Add(_gbAntiFlash);
+                _content.Controls.Add(_gbAntiFlash);
 
                 UpdateCs2StatusUi();
 
@@ -466,7 +474,7 @@ namespace GUI.Forms
             // ==========================================
             var pnlSeparator = new Panel
             {
-                Location = new Point(leftColX, separatorY),
+                Location = new Point(leftColX, 0),
                 Size = new Size(contentW, 1),
                 BackColor = Color.FromArgb(220, 224, 230)
             };
@@ -475,7 +483,7 @@ namespace GUI.Forms
             _btnTest = new Utils.GreenButton
             {
                 Text = "Test Preview",
-                Location = new Point(leftColX, btnY),
+                Location = new Point(leftColX, btnY - separatorY),
                 Size = new Size(110, 30),
                 BackColor = Color.White,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
@@ -486,7 +494,7 @@ namespace GUI.Forms
             _btnSave = new Utils.GreenButton
             {
                 Text = "Save",
-                Location = new Point(leftColX + contentW - 96 - 8 - 96, btnY),
+                Location = new Point(leftColX + contentW - 96 - 8 - 96, btnY - separatorY),
                 Size = new Size(96, 30),
                 BackColor = Color.White,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold, GraphicsUnit.Point)
@@ -496,20 +504,22 @@ namespace GUI.Forms
             _btnCancel = new Utils.GreenButton
             {
                 Text = "Cancel",
-                Location = new Point(leftColX + contentW - 96, btnY),
+                Location = new Point(leftColX + contentW - 96, btnY - separatorY),
                 Size = new Size(96, 30),
                 BackColor = Color.White,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             _btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
 
-            this.Controls.Add(gbVib);
-            this.Controls.Add(gbGamma);
-            this.Controls.Add(gbBoost);
-            this.Controls.Add(pnlSeparator);
-            this.Controls.Add(_btnTest);
-            this.Controls.Add(_btnSave);
-            this.Controls.Add(_btnCancel);
+            _content.Controls.Add(gbVib);
+            _content.Controls.Add(gbGamma);
+            _content.Controls.Add(gbBoost);
+            bottomBar.Controls.Add(pnlSeparator);
+            bottomBar.Controls.Add(_btnTest);
+            bottomBar.Controls.Add(_btnSave);
+            bottomBar.Controls.Add(_btnCancel);
+            this.Controls.Add(_content);
+            this.Controls.Add(bottomBar);
 
             this.AcceptButton = _btnSave;
             this.CancelButton = _btnCancel;
@@ -522,6 +532,14 @@ namespace GUI.Forms
             {
                 if (c != null) c.TabIndex = tab++;
             }
+
+            Utils.LayoutScaling.Finish(this);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Utils.LayoutScaling.FitToScreen(this, _content, Screen.FromControl(this.Owner ?? (Control)this).WorkingArea);
         }
 
         // Scrolling over a focused combo box would switch it, and with it overwrite the sliders
@@ -680,16 +698,18 @@ namespace GUI.Forms
                 ShowLook();
             };
 
-            _btnDeleteMap = new Utils.GreenButton
+            _lnkDeleteMap = new LinkLabel
             {
                 Text = "Delete",
-                Location = new Point(414, 21),
-                Size = new Size(64, 26),
-                BackColor = Color.White,
+                Location = new Point(418, 26),
+                AutoSize = true,
+                LinkBehavior = LinkBehavior.AlwaysUnderline,
+                LinkColor = Utils.Theme.Green,
+                ActiveLinkColor = Utils.Theme.GreenDark,
                 Visible = false
             };
-            _btnDeleteMap.Click += (s, e) => DeleteMapLook();
-            new ToolTip().SetToolTip(_btnDeleteMap, "Delete this map's own colors (takes effect on Save).");
+            _lnkDeleteMap.LinkClicked += (s, e) => DeleteMapLook();
+            new ToolTip().SetToolTip(_lnkDeleteMap, "Delete this map's own colors (takes effect on Save).");
 
             _lblNowPlaying = new LinkLabel
             {
@@ -719,9 +739,9 @@ namespace GUI.Forms
             gbMap.Controls.Add(_lblMapLocked);
             gbMap.Controls.Add(_cbMap);
             gbMap.Controls.Add(_chkOwnLook);
-            gbMap.Controls.Add(_btnDeleteMap);
+            gbMap.Controls.Add(_lnkDeleteMap);
             gbMap.Controls.Add(_lblNowPlaying);
-            this.Controls.Add(gbMap);
+            _content.Controls.Add(gbMap);
         }
 
         // Unlike unticking the box, this forgets the look right away, and a map that is only listed because of it
@@ -891,7 +911,7 @@ namespace GUI.Forms
                     _chkOwnLook.Checked = _editMap != null && EditedLook != null;
                 }
                 bool editable = EditedLook != null;
-                if (_btnDeleteMap != null) _btnDeleteMap.Visible = _editMap != null && editable;
+                if (_lnkDeleteMap != null) _lnkDeleteMap.Visible = _editMap != null && editable;
                 _gbVib.Enabled = _gbGamma.Enabled = _gbBoost.Enabled = _gbColor.Enabled = editable;
             }
             finally
@@ -986,7 +1006,12 @@ namespace GUI.Forms
                     _cachedCfgCurrent = Utils.Cs2Helper.IsGsiConfigCurrent(_cachedCs2CfgDir!, _gsiListener?.Port ?? 23456);
                 }
 
-                if (cfgOk && _cachedCfgCurrent == false)
+                if (cfgOk && _gsiListener?.IsPortUnavailable == true)
+                {
+                    _lblSetupStatus.Text = $"⚠ Port {_gsiListener.Port} is in use by another app, retrying";
+                    _lblSetupStatus.ForeColor = Color.FromArgb(220, 38, 38);
+                }
+                else if (cfgOk && _cachedCfgCurrent == false)
                 {
                     // Written by an older version (larger packets) or for another port
                     _lblSetupStatus.Text = "⚠ GSI config outdated (Click Setup to update)";
@@ -994,12 +1019,14 @@ namespace GUI.Forms
                 }
                 else if (cfgOk && regOk)
                 {
-                    _lblSetupStatus.Text = "✓ Ready (0% Black Unlocked)";
+                    _lblSetupStatus.Text = Utils.Cs2Helper.GammaRangeNeedsRestart
+                        ? "✓ Ready (restart PC for 0% black)"
+                        : "✓ Ready (0% Black Unlocked)";
                     _lblSetupStatus.ForeColor = Color.FromArgb(22, 163, 74);
                 }
                 else if (cfgOk && !regOk)
                 {
-                    _lblSetupStatus.Text = "⚠ 50% clamp (Reboot PC for 0% black)";
+                    _lblSetupStatus.Text = "⚠ Dims to 50% only (Click Setup for 0% black)";
                     _lblSetupStatus.ForeColor = Color.FromArgb(180, 83, 9);
                 }
                 else
@@ -1059,24 +1086,13 @@ namespace GUI.Forms
                 {
                     string p = fbd.SelectedPath;
                     _setupCs2ExePath = FindCs2ExeNear(p) ?? _setupCs2ExePath;
-                    if (Directory.Exists(Path.Combine(p, "csgo", "cfg")))
-                    {
-                        cfgDir = Path.Combine(p, "csgo", "cfg");
-                    }
-                    else if (Directory.Exists(Path.Combine(p, "game", "csgo", "cfg")))
-                    {
-                        cfgDir = Path.Combine(p, "game", "csgo", "cfg");
-                    }
-                    else if (p.EndsWith("cfg", StringComparison.OrdinalIgnoreCase))
-                    {
-                        cfgDir = p;
-                    }
+                    cfgDir = Utils.Cs2Helper.TryExtractCfgFromPath(p);
                 }
             }
 
             if (string.IsNullOrEmpty(cfgDir))
             {
-                MessageBox.Show(this, "Could not find CS2 cfg folder. Please make sure Counter-Strike 2 is installed.", "Setup Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Could not find Counter-Strike 2 (cs2.exe) there. Please make sure it is installed and pick its folder.", "Setup Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -1117,6 +1133,11 @@ namespace GUI.Forms
             string runningNotice = isCs2Running
                 ? "\n\n⚠️ NOTE: CS2 is currently running. Please RESTART CS2 so it loads the new GSI config!"
                 : "\n\nCS2 will now automatically connect to GUI Anti-Flashbang when launched.";
+
+            if (_gsiListener?.IsPortUnavailable == true)
+            {
+                runningNotice += $"\n\n⚠ Port {gsiPort} is in use by another app. Black Flash and per-map colors start working once it is free.";
+            }
 
             MessageBox.Show(this,
                 $"GUI Anti-Flashbang Setup Complete!\n\n" +

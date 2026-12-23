@@ -3,6 +3,11 @@
 
 A super lightweight, native C# .NET 8 WinForms application, a superior replacement for vibranceGUI, supporting multi-GPU, Gamma, and Black Boost.
 
+## Requirements
+
+- Windows 10 or 11, 64-bit.
+- **.NET Desktop Runtime 8 or newer, x64**: <https://dotnet.microsoft.com/download/dotnet>. Pick *.NET Desktop Runtime*, not the plain *.NET Runtime* or ASP.NET Core.
+
 ## Color filter and per-map colors (CS2)
 
 - **Color** (every game): Temperature, Tint and Contrast on top of Vibrance, Gamma and Black Boost, with a few presets to start from.

@@ -9,14 +9,7 @@ namespace GUI.Utils
     {
         public static string? FindCs2CfgDirectory(string? profilePath = null)
         {
-            // 1. Try from profilePath
-            if (!string.IsNullOrEmpty(profilePath))
-            {
-                var dir = TryExtractCfgFromPath(profilePath);
-                if (dir != null) return dir;
-            }
-
-            // 2. Try from running process (anti-cheat safe via ProcessHelper)
+            // 1. Try from running process (anti-cheat safe via ProcessHelper): certainly the copy that is played
             try
             {
                 var procs = Process.GetProcessesByName("cs2");
@@ -32,6 +25,13 @@ namespace GUI.Utils
                 }
             }
             catch { }
+
+            // 2. Try from profilePath
+            if (!string.IsNullOrEmpty(profilePath))
+            {
+                var dir = TryExtractCfgFromPath(profilePath);
+                if (dir != null) return dir;
+            }
 
             // 3. Try from Steam registry & libraryfolders.vdf
             try
@@ -53,7 +53,7 @@ namespace GUI.Utils
                 {
                     steamPath = steamPath.Replace('/', '\\');
                     var directCandidate = Path.Combine(steamPath, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
-                    if (Directory.Exists(directCandidate)) return directCandidate;
+                    if (IsCs2CfgDirectory(directCandidate)) return directCandidate;
 
                     string vdfPath = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
                     if (File.Exists(vdfPath))
@@ -73,7 +73,7 @@ namespace GUI.Utils
                                         string rawPath = trimmed.Substring(firstQuote + 1, secondQuote - firstQuote - 1);
                                         string libPath = rawPath.Replace(@"\\", @"\");
                                         var libCandidate = Path.Combine(libPath, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
-                                        if (Directory.Exists(libCandidate)) return libCandidate;
+                                        if (IsCs2CfgDirectory(libCandidate)) return libCandidate;
                                     }
                                 }
                             }
@@ -83,20 +83,20 @@ namespace GUI.Utils
             }
             catch { }
 
-            // 4. Scan all ready drives dynamically
+            // 4. Scan the local drives (a disconnected network drive would block for seconds)
             try
             {
                 foreach (var drive in DriveInfo.GetDrives())
                 {
-                    if (drive.IsReady)
+                    if (drive.DriveType == DriveType.Fixed && drive.IsReady)
                     {
                         string root = drive.RootDirectory.FullName;
                         var c1 = Path.Combine(root, "SteamLibrary", "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
-                        if (Directory.Exists(c1)) return c1;
+                        if (IsCs2CfgDirectory(c1)) return c1;
                         var c2 = Path.Combine(root, "Program Files (x86)", "Steam", "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
-                        if (Directory.Exists(c2)) return c2;
+                        if (IsCs2CfgDirectory(c2)) return c2;
                         var c3 = Path.Combine(root, "Games", "SteamLibrary", "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg");
-                        if (Directory.Exists(c3)) return c3;
+                        if (IsCs2CfgDirectory(c3)) return c3;
                     }
                 }
             }
@@ -105,7 +105,13 @@ namespace GUI.Utils
             return null;
         }
 
-        private static string? TryExtractCfgFromPath(string path)
+        // game\csgo\cfg of an installed CS2. Uninstalling or moving CS2 can leave the cfg folder behind (our own file
+        // keeps it alive), and a config written there is never read.
+        private static bool IsCs2CfgDirectory(string cfgDir) =>
+            Directory.Exists(cfgDir) && File.Exists(Path.Combine(cfgDir, "..", "..", "bin", "win64", "cs2.exe"));
+
+        // cfg folder of the CS2 that `path` (a file or folder in it) belongs to
+        public static string? TryExtractCfgFromPath(string path)
         {
             try
             {
@@ -113,9 +119,9 @@ namespace GUI.Utils
                 string cur = File.Exists(path) ? Path.GetDirectoryName(path)! : path;
                 for (int i = 0; i < 6 && !string.IsNullOrEmpty(cur); i++)
                 {
-                    if (Directory.Exists(Path.Combine(cur, "game", "csgo", "cfg"))) return Path.Combine(cur, "game", "csgo", "cfg");
-                    if (Directory.Exists(Path.Combine(cur, "csgo", "cfg"))) return Path.Combine(cur, "csgo", "cfg");
-                    if (cur.EndsWith("cfg", StringComparison.OrdinalIgnoreCase) && Directory.Exists(cur)) return cur;
+                    if (IsCs2CfgDirectory(Path.Combine(cur, "game", "csgo", "cfg"))) return Path.Combine(cur, "game", "csgo", "cfg");
+                    if (IsCs2CfgDirectory(Path.Combine(cur, "csgo", "cfg"))) return Path.Combine(cur, "csgo", "cfg");
+                    if (cur.EndsWith("cfg", StringComparison.OrdinalIgnoreCase) && IsCs2CfgDirectory(cur)) return cur;
 
                     var parent = Directory.GetParent(cur);
                     if (parent == null) break;
@@ -183,6 +189,9 @@ $@"""GUI Anti-Flashbang CS2 GSI""
             return false;
         }
 
+        // Written by Setup since the app started: Windows only applies it after a restart
+        public static bool GammaRangeNeedsRestart { get; private set; }
+
         public static (bool success, string message) UnlockRegistryGdiRange()
         {
             try
@@ -198,6 +207,7 @@ $@"""GUI Anti-Flashbang CS2 GSI""
                 using var proc = Process.Start(psi);
                 proc?.WaitForExit(10000);
                 bool unlocked = IsGdiIcmGammaRangeUnlocked();
+                if (unlocked) GammaRangeNeedsRestart = true;
                 return (unlocked, unlocked ? "Registry unlocked successfully" : "Registry was not modified");
             }
             catch (Exception ex)

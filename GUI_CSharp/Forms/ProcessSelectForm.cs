@@ -26,7 +26,10 @@ namespace GUI.Forms
         private void InitializeComponent()
         {
             this.Text = "Select Running Game";
-            this.Size = new Size(380, 420);
+            this.SuspendLayout(); // until every control is added, or nothing gets scaled (see MainForm)
+            this.AutoScaleDimensions = new SizeF(96F, 96F);
+            this.AutoScaleMode = AutoScaleMode.Dpi;
+            this.ClientSize = new Size(364, 381);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -75,6 +78,8 @@ namespace GUI.Forms
             this.Controls.Add(_btnCancel);
             this.AcceptButton = _btnAdd;
             this.CancelButton = _btnCancel;
+
+            Utils.LayoutScaling.Finish(this);
         }
 
         private void PopulateProcesses()

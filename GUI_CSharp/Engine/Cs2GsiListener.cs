@@ -61,6 +61,12 @@ namespace GUI.Engine
 
         private Session? _session;
         private bool _isDisposed = false;
+        // Start / Stop against the retries on the watchdog timer thread
+        private readonly object _startLock = new object();
+        private volatile bool _wantListening = false;
+        private bool _hasLoggedStartFailure = false;
+        private int _retryTicks = 0;
+        private const int RetryEveryTicks = 5;
         private bool _hasLoggedFirstConnection = false;
 
         private readonly System.Threading.Timer _watchdogTimer;
@@ -71,6 +77,8 @@ namespace GUI.Engine
 
         public int Port { get; }
         public bool IsListening => _session?.Running ?? false;
+        /// <summary>Started, but the port could not be opened (used by another app or reserved). Retried until it can.</summary>
+        public bool IsPortUnavailable => _wantListening && !IsListening;
         public bool IsCs2Connected => (DateTime.UtcNow - _lastPacketTime).TotalSeconds < 3.0;
 
         /// <summary>
@@ -117,6 +125,16 @@ namespace GUI.Engine
 
         public void Start()
         {
+            lock (_startLock)
+            {
+                if (_isDisposed) return;
+                _wantListening = true;
+                TryListen();
+            }
+        }
+
+        private void TryListen()
+        {
             if (IsListening) return;
 
             Socket? listenSocket = null;
@@ -144,7 +162,11 @@ namespace GUI.Engine
             catch (Exception ex)
             {
                 try { listenSocket?.Dispose(); } catch { }
-                Program.Log($"Cs2GsiListener: Failed to start listener on port {Port}: {ex.Message}");
+                if (!_hasLoggedStartFailure)
+                {
+                    _hasLoggedStartFailure = true;
+                    Program.Log($"Cs2GsiListener: Failed to start listener on port {Port}, retrying: {ex.Message}");
+                }
             }
         }
 
@@ -604,6 +626,14 @@ namespace GUI.Engine
 
         private void OnWatchdogTick(object? state)
         {
+            if (IsPortUnavailable && Interlocked.Increment(ref _retryTicks) % RetryEveryTicks == 0)
+            {
+                lock (_startLock)
+                {
+                    if (_wantListening && !_isDisposed) TryListen();
+                }
+            }
+
             bool needReset = false;
             bool mapLost = false;
             lock (_syncLock)
@@ -632,6 +662,15 @@ namespace GUI.Engine
         }
 
         public void Stop()
+        {
+            lock (_startLock)
+            {
+                _wantListening = false;
+                StopSession();
+            }
+        }
+
+        private void StopSession()
         {
             try
             {

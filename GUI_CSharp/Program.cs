@@ -100,7 +100,7 @@ namespace GUI
                     ? Engine.GoodbyeDpiEngine.RestartDirect(parentPid, modeId)
                     : Engine.GoodbyeDpiEngine.SetEnabledDirect(enable, parentPid, modeId);
                 Log($"--goodbyedpi-op {op} (parent={parentPid}, mode={modeId}) -> {success} ({msg})");
-                Environment.Exit(success ? 0 : 1);
+                Environment.Exit(Engine.GoodbyeDpiEngine.HelperExitCode(success));
                 return;
             }
 

@@ -187,6 +187,11 @@ namespace GUI.Forms
         private void InitializeComponent()
         {
             this.Text = "GUI 1.1.7 - Vibrance & QuickRes";
+            // Scales the hand-placed layout with the system DPI. Suspended until every control is added: a live form is
+            // scaled the moment AutoScaleMode is set, and controls added after that would keep their 96-dpi pixels.
+            this.SuspendLayout();
+            this.AutoScaleDimensions = new SizeF(96F, 96F);
+            this.AutoScaleMode = AutoScaleMode.Dpi;
             this.ClientSize = new Size(722, 500);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -196,6 +201,7 @@ namespace GUI.Forms
 
             int pad = 10;
             int colW = 344;
+            int rightX = pad + colW + 14;
 
             // ==========================================
             // 1. LEFT SIDE: Settings & Program Settings
@@ -356,7 +362,9 @@ namespace GUI.Forms
             {
                 Text = EngineStatusText(),
                 Location = new Point(pad + 95, 466),
-                AutoSize = true,
+                // Ends before the Utility button however long the map name is
+                Size = new Size(rightX + colW - 120 - 10 - (pad + 95), 20),
+                AutoEllipsis = true,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold, GraphicsUnit.Point),
                 ForeColor = Color.FromArgb(22, 163, 74)
             };
@@ -369,8 +377,6 @@ namespace GUI.Forms
             // ==========================================
             // 2. RIGHT SIDE: Quick Resolutions
             // ==========================================
-            int rightX = pad + colW + 14;
-
             var gbQuickRes = new GroupBox
             {
                 Text = "Quick Resolutions",
@@ -472,6 +478,14 @@ namespace GUI.Forms
 
             this.FormClosing += OnFormClosing;
             this.FormClosed += (s, e) => CleanupAndRestoreDefaults();
+
+            Utils.LayoutScaling.Finish(this);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Utils.LayoutScaling.FitToScreen(this, this, Screen.FromControl(this).WorkingArea);
         }
 
         // Tray balloon instead of a dialog: also shows when started minimized by autostart
@@ -577,8 +591,9 @@ namespace GUI.Forms
                 var btn = new Utils.GreenButton
                 {
                     Text = $"{resW} x {resH}",
-                    Size = new Size(btnWidth, btnHeight),
-                    Margin = new Padding(2),
+                    // Created after the form was scaled, so scaled here
+                    Size = LogicalToDeviceUnits(new Size(btnWidth, btnHeight)),
+                    Margin = new Padding(LogicalToDeviceUnits(2)),
                     BackColor = Color.White,
                     Font = _resBtnFontRegular,
                     Tag = (resW, resH)
@@ -654,10 +669,11 @@ namespace GUI.Forms
             {
                 _lvGames.Items.Clear();
 
+                int iconSize = LogicalToDeviceUnits(48);
                 var newImageList = new ImageList
                 {
                     ColorDepth = ColorDepth.Depth32Bit,
-                    ImageSize = new Size(48, 48)
+                    ImageSize = new Size(iconSize, iconSize)
                 };
 
                 var oldIcons = new List<Image>(_currentTileIcons);
@@ -679,11 +695,11 @@ namespace GUI.Forms
                     Image iconImg;
                     try
                     {
-                        iconImg = IconHelper.GetGameIcon(exeKey, prof.Path, 48);
+                        iconImg = IconHelper.GetGameIcon(exeKey, prof.Path, iconSize);
                     }
                     catch
                     {
-                        iconImg = IconHelper.CreateBadge(exeKey, 48);
+                        iconImg = IconHelper.CreateBadge(exeKey, iconSize);
                     }
 
                     _currentTileIcons.Add(iconImg);
@@ -1137,8 +1153,11 @@ namespace GUI.Forms
                 string? map = _gsiListener.CurrentMap;
                 text += map == null ? " • CS2 GSI Active" : $" • CS2: {map}";
             }
+            // Only matters to someone who set CS2 up
+            bool portProblem = _gsiListener.IsPortUnavailable && _config.Games.ContainsKey("cs2.exe");
+            if (portProblem) text += $" • CS2: port {_gsiListener.Port} in use";
             if (_lblObserverStatus.Text != text) _lblObserverStatus.Text = text;
-            _lblObserverStatus.ForeColor = Color.FromArgb(22, 163, 74);
+            _lblObserverStatus.ForeColor = portProblem ? Color.FromArgb(180, 83, 9) : Color.FromArgb(22, 163, 74);
         }
 
         private double _lastLoggedFlashedFraction = -1.0;
