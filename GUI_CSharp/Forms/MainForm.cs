@@ -186,7 +186,7 @@ namespace GUI.Forms
 
         private void InitializeComponent()
         {
-            this.Text = "GUI 1.1.6 - Vibrance & QuickRes";
+            this.Text = "GUI 1.1.7 - Vibrance & QuickRes";
             this.ClientSize = new Size(722, 500);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -446,7 +446,7 @@ namespace GUI.Forms
             // System Tray
             // ==========================================
             var trayMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Utils.GreenMenuColors()) };
-            trayMenu.Items.Add("Open GUI 1.1.6", null, (s, e) => RestoreFromTray());
+            trayMenu.Items.Add("Open GUI 1.1.7", null, (s, e) => RestoreFromTray());
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (s, e) =>
             {
@@ -456,7 +456,7 @@ namespace GUI.Forms
 
             _notifyIcon = new NotifyIcon
             {
-                Text = "GUI 1.1.6",
+                Text = "GUI 1.1.7",
                 Icon = this.Icon,
                 ContextMenuStrip = trayMenu,
                 Visible = true

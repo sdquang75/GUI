@@ -55,6 +55,7 @@ namespace GUI.Forms
         private Button? _btnDeleteMap;
         private LinkLabel? _lblNowPlaying;
         private string? _playingMap = null;
+        private Label? _lblMapLocked;
         private string? _editMap = null;
         private readonly Dictionary<string, ColorLook> _removedLooks = new(StringComparer.OrdinalIgnoreCase);
         // Set while controls are filled from a look, so they neither preview nor react one by one
@@ -365,7 +366,7 @@ namespace GUI.Forms
             var tip = new ToolTip();
             (_tbTemperature, _lblTemperatureVal) = AddColorRow("Temperature", 60, trackH, tip, "Left: cooler (less red). Right: warmer (less blue).");
             (_tbTint, _lblTintVal) = AddColorRow("Tint", 102, trackH, tip, "Left: greener. Right: more magenta.");
-            (_tbPictureContrast, _lblPictureContrastVal) = AddColorRow("Contrast", 144, trackH, tip, "Midtone contrast. Black and white stay where they are.");
+            (_tbPictureContrast, _lblPictureContrastVal) = AddColorRow("Contrast", 144, trackH, tip, "Midtone contrast. Shadows, black and white stay where they are.");
             this.Controls.Add(_gbColor);
 
             if (isCs2) BuildMapRow(leftColX, contentW);
@@ -568,9 +569,9 @@ namespace GUI.Forms
         private static readonly LookPreset[] Presets =
         {
             new("Neutral", new ColorTone(0, 0, 0)),
-            new("Cool", new ColorTone(-35, 0, 0)),
-            new("Warm", new ColorTone(35, 0, 0)),
-            new("Vivid", new ColorTone(0, 0, 35))
+            new("Cool", new ColorTone(-50, 0, 0)),
+            new("Warm", new ColorTone(50, 0, 0)),
+            new("Vivid", new ColorTone(0, 0, 60))
         };
         // Last item of the list, after Presets
         private const string CustomPresetItem = "Custom";
@@ -704,6 +705,18 @@ namespace GUI.Forms
             _lblNowPlaying.LinkClicked += (s, e) => TogglePlayingMap();
             new ToolTip().SetToolTip(_lblNowPlaying, "Click to edit this map; click again to go back to Default.");
 
+            // In place of the checkbox and Delete, which are hidden while the row is locked
+            _lblMapLocked = new Label
+            {
+                Text = "Click Setup to enable per-map colors",
+                Location = new Point(246, 25),
+                Size = new Size(width - 246 - 12, 20),
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(180, 83, 9),
+                Visible = false
+            };
+
+            gbMap.Controls.Add(_lblMapLocked);
             gbMap.Controls.Add(_cbMap);
             gbMap.Controls.Add(_chkOwnLook);
             gbMap.Controls.Add(_btnDeleteMap);
@@ -735,6 +748,21 @@ namespace GUI.Forms
             }
             _cbMap.Focus();
             ShowLook();
+        }
+
+        // Without the GSI file CS2 never tells which map is played, so per-map colors could be set up but would never
+        // show. Saved ones are kept, only out of reach until Setup.
+        private void SetMapRowLocked(bool locked)
+        {
+            if (_cbMap == null || _lblMapLocked == null || _cbMap.Enabled == !locked) return;
+            if (locked)
+            {
+                _cbMap.DroppedDown = false;
+                _cbMap.Text = DefaultMapItem;
+                CommitMapChoice();
+            }
+            _cbMap.Enabled = !locked;
+            _lblMapLocked.Visible = locked;
         }
 
         private void ShowPlayingMap(string? map)
@@ -951,6 +979,8 @@ namespace GUI.Forms
 
                 bool cfgOk = !string.IsNullOrEmpty(_cachedCs2CfgDir) && Utils.Cs2Helper.IsGsiConfigInstalled(_cachedCs2CfgDir);
                 bool regOk = Utils.Cs2Helper.IsGdiIcmGammaRangeUnlocked();
+                // Connected counts too: the file may be in a CS2 folder that was not found
+                SetMapRowLocked(!cfgOk && !isConn);
                 if (cfgOk && _cachedCfgCurrent == null)
                 {
                     _cachedCfgCurrent = Utils.Cs2Helper.IsGsiConfigCurrent(_cachedCs2CfgDir!, _gsiListener?.Port ?? 23456);
@@ -980,9 +1010,44 @@ namespace GUI.Forms
             }
         }
 
+        // What Setup is about to do, asked before it changes anything. null = nothing new to agree to: both parts are
+        // in place already and Setup only refreshes its own file.
+        private static string? SetupExplanation(bool cfgInstalled, bool rangeUnlocked, bool folderFound)
+        {
+            if (cfgInstalled && rangeUnlocked) return null;
+
+            string text = "Setup lets this app know when you are flashed and which map you are on. " +
+                "Black Flash and per-map colors need it.\n\nIt will:\n\n";
+            if (!cfgInstalled)
+            {
+                text += "• Add one small file to the CS2 cfg folder. It turns on Game State Integration, Valve's official " +
+                    "feature for sharing game info with other apps. The info is sent only to this PC.\n\n";
+            }
+            if (!rangeUnlocked)
+            {
+                text += "• Change one Windows setting (GdiIcmGammaRange) so the screen can go fully black instead of 50%. " +
+                    "Windows will ask for administrator permission, and a PC restart is needed. " +
+                    "If you decline, everything still works, but dimming stops at 50%.\n\n";
+            }
+            text += "It does not modify the game's own files or read its memory.\n\n";
+            if (!folderFound) text += "CS2 was not found automatically, so you will be asked for its folder next.\n\n";
+            return text + "Continue?";
+        }
+
         private void OnSetupClick()
         {
             string? cfgDir = Utils.Cs2Helper.FindCs2CfgDirectory(CurrentProfilePath);
+            bool folderFound = !string.IsNullOrEmpty(cfgDir);
+            string? explanation = SetupExplanation(
+                folderFound && Utils.Cs2Helper.IsGsiConfigInstalled(cfgDir!),
+                Utils.Cs2Helper.IsGdiIcmGammaRangeUnlocked(),
+                folderFound);
+            if (explanation != null &&
+                MessageBox.Show(this, explanation, "CS2 Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            {
+                return;
+            }
+
             if (string.IsNullOrEmpty(cfgDir))
             {
                 using var fbd = new FolderBrowserDialog

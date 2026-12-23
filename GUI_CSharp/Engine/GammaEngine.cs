@@ -585,7 +585,7 @@ namespace GUI.Engine
         }
 
         // Whether the LUT loaded on the target monitor (primary when none) matches `expected`, compared in the
-        // shadows, at mid-grey and in the highlights: a contrast filter pivots on mid-grey, and a gamma can cancel a
+        // shadows, at mid-grey and in the highlights: a contrast filter hardly moves mid-grey, and a gamma can cancel a
         // boost there. Green / blue only when the ramp itself is colored, so blue-light filters (which lower
         // them) are left alone as before. null = cannot be read.
         private bool? ReadBackMatches(RAMP* expected)
@@ -607,8 +607,8 @@ namespace GUI.Engine
                 RAMP current;
                 if (!GetDeviceGammaRamp(hdc, &current)) return null;
                 bool neutral = _tone.IsNeutral;
-                // Filters can be subtle (contrast 10 moves no entry by more than ~440)
-                int tolerance = neutral ? 800 : 400;
+                // Filters can be subtle (contrast 15 moves no entry by more than ~400)
+                int tolerance = neutral ? 800 : 300;
                 bool colored = expected->Red[201] != expected->Green[201] || expected->Red[201] != expected->Blue[201];
                 ReadOnlySpan<int> levels = stackalloc int[] { 54, 128, 201 };
                 foreach (int i in levels)
