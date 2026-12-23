@@ -42,7 +42,7 @@ namespace GUI.Forms
                 AutoSize = true
             };
 
-            _listBox = new ListBox
+            _listBox = new Utils.GreenListBox
             {
                 Location = new Point(14, 38),
                 Size = new Size(336, 290),
@@ -51,23 +51,21 @@ namespace GUI.Forms
             };
             _listBox.DoubleClick += (s, e) => OnAddClicked();
 
-            _btnAdd = new Button
+            _btnAdd = new Utils.GreenButton
             {
                 Text = "Add",
                 Location = new Point(14, 338),
                 Size = new Size(80, 28),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnAdd.Click += (s, e) => OnAddClicked();
 
-            _btnCancel = new Button
+            _btnCancel = new Utils.GreenButton
             {
                 Text = "Cancel",
                 Location = new Point(270, 338),
                 Size = new Size(80, 28),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
 

@@ -196,7 +196,7 @@ namespace GUI.Forms
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
-            _chkGamma = new CheckBox
+            _chkGamma = new Utils.GreenCheckBox
             {
                 Text = "Enable Gamma",
                 Location = new Point(12, 24),
@@ -261,7 +261,7 @@ namespace GUI.Forms
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
-            _chkBoost = new CheckBox
+            _chkBoost = new Utils.GreenCheckBox
             {
                 Text = "Enable Black Boost",
                 Location = new Point(12, 24),
@@ -274,7 +274,7 @@ namespace GUI.Forms
             };
 
             // Enhanced curve switch: toggle it while Test Preview runs to compare with Classic
-            _chkBoostEnhanced = new CheckBox
+            _chkBoostEnhanced = new Utils.GreenCheckBox
             {
                 Text = "Enhanced",
                 Location = new Point(150, 24),
@@ -346,7 +346,7 @@ namespace GUI.Forms
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             var lblPreset = new Label { Text = "Preset:", Location = new Point(12, 25), Size = new Size(84, 20) };
-            _cbPreset = new ComboBox
+            _cbPreset = new Utils.GreenComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Location = new Point(102, 22),
@@ -381,7 +381,7 @@ namespace GUI.Forms
                     Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
                 };
 
-                _chkAntiFlash = new CheckBox
+                _chkAntiFlash = new Utils.GreenCheckBox
                 {
                     Text = "Enable Black Flash",
                     Location = new Point(12, 24),
@@ -420,13 +420,12 @@ namespace GUI.Forms
                     if (_lblMaxDimVal != null) _lblMaxDimVal.Text = $"{_tbMaxDim.Value}%";
                 };
 
-                _btnSetup = new Button
+                _btnSetup = new Utils.GreenButton
                 {
                     Text = "Setup",
                     Location = new Point(236, 52),
                     Size = new Size(80, 28),
                     BackColor = Color.White,
-                    FlatStyle = FlatStyle.System,
                     Font = new Font("Segoe UI", 8.5F, FontStyle.Bold, GraphicsUnit.Point)
                 };
                 _btnSetup.Click += (s, e) => OnSetupClick();
@@ -472,36 +471,33 @@ namespace GUI.Forms
             };
 
             // Left anchor: Test Preview button
-            _btnTest = new Button
+            _btnTest = new Utils.GreenButton
             {
                 Text = "Test Preview",
                 Location = new Point(leftColX, btnY),
                 Size = new Size(110, 30),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             _btnTest.Click += (s, e) => OnToggleTest();
 
             // Right anchor: Save (Accept) and Cancel buttons
-            _btnSave = new Button
+            _btnSave = new Utils.GreenButton
             {
                 Text = "Save",
                 Location = new Point(leftColX + contentW - 96 - 8 - 96, btnY),
                 Size = new Size(96, 30),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold, GraphicsUnit.Point)
             };
             _btnSave.Click += (s, e) => OnSave();
 
-            _btnCancel = new Button
+            _btnCancel = new Utils.GreenButton
             {
                 Text = "Cancel",
                 Location = new Point(leftColX + contentW - 96, btnY),
                 Size = new Size(96, 30),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             _btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
@@ -638,15 +634,15 @@ namespace GUI.Forms
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             // Editable: a map that is not listed can be typed in
-            _cbMap = new ComboBox
+            _cbMap = new Utils.GreenComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
                 Location = new Point(12, 23),
                 Size = new Size(220, 24),
                 MaxDropDownItems = 16,
-                DrawMode = DrawMode.OwnerDrawFixed
+                // Maps with their own colors are green in the list
+                ItemColor = name => _profile.Maps.ContainsKey(name) ? Utils.Theme.Green : null
             };
-            _cbMap.DrawItem += DrawMapItem;
             _cbMap.Items.Add(DefaultMapItem);
             var names = new SortedSet<string>(KnownMaps, StringComparer.OrdinalIgnoreCase);
             names.UnionWith(_profile.Maps.Keys);
@@ -660,7 +656,7 @@ namespace GUI.Forms
             _cbMap.DropDownClosed += (s, e) => this.BeginInvoke((MethodInvoker)delegate { if (!this.IsDisposed) CommitMapChoice(); });
             new ToolTip().SetToolTip(_cbMap, "Pick a map, or type its name (e.g. a workshop map) and press Enter.");
 
-            _chkOwnLook = new CheckBox
+            _chkOwnLook = new Utils.GreenCheckBox
             {
                 Text = "Own colors for this map",
                 Location = new Point(246, 25),
@@ -683,13 +679,12 @@ namespace GUI.Forms
                 ShowLook();
             };
 
-            _btnDeleteMap = new Button
+            _btnDeleteMap = new Utils.GreenButton
             {
                 Text = "Delete",
                 Location = new Point(414, 21),
                 Size = new Size(64, 26),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System,
                 Visible = false
             };
             _btnDeleteMap.Click += (s, e) => DeleteMapLook();
@@ -702,8 +697,8 @@ namespace GUI.Forms
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleRight,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                LinkColor = Color.FromArgb(37, 99, 235),
-                ActiveLinkColor = Color.FromArgb(29, 78, 216),
+                LinkColor = Utils.Theme.Green,
+                ActiveLinkColor = Utils.Theme.GreenDark,
                 Visible = false
             };
             _lblNowPlaying.LinkClicked += (s, e) => TogglePlayingMap();
@@ -740,20 +735,6 @@ namespace GUI.Forms
             }
             _cbMap.Focus();
             ShowLook();
-        }
-
-        // Maps with their own colors are green in the list
-        private void DrawMapItem(object? sender, DrawItemEventArgs e)
-        {
-            e.DrawBackground();
-            if (_cbMap == null || e.Index < 0 || e.Index >= _cbMap.Items.Count) return;
-            string name = _cbMap.Items[e.Index]?.ToString() ?? "";
-            bool highlighted = (e.State & DrawItemState.Selected) != 0;
-            Color color = highlighted ? SystemColors.HighlightText
-                : _profile.Maps.ContainsKey(name) ? Color.FromArgb(22, 163, 74)
-                : SystemColors.WindowText;
-            TextRenderer.DrawText(e.Graphics, name, e.Font ?? _cbMap.Font, e.Bounds, color,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
         private void ShowPlayingMap(string? map)

@@ -81,7 +81,7 @@ namespace GUI.Forms
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
-            _cmbMode = new ComboBox
+            _cmbMode = new Utils.GreenComboBox
             {
                 Location = new Point(58, 52),
                 Size = new Size(348, 24),
@@ -94,13 +94,12 @@ namespace GUI.Forms
             }
             _cmbMode.SelectedIndexChanged += (s, e) => OnModeChanged();
 
-            _btnToggleDpi = new Button
+            _btnToggleDpi = new Utils.GreenButton
             {
                 Text = "Enable GoodbyeDPI",
                 Location = new Point(12, 86),
                 Size = new Size(394, 30),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
             _btnToggleDpi.Click += (s, e) => OnToggleGoodbyeDpi();

@@ -207,7 +207,7 @@ namespace GUI.Forms
                 Size = new Size(colW, 118)
             };
 
-            _chkAutostart = new CheckBox
+            _chkAutostart = new Utils.GreenCheckBox
             {
                 Text = "Autostart GUI",
                 Location = new Point(12, 20),
@@ -220,7 +220,7 @@ namespace GUI.Forms
                 AutostartHelper.SetAutostart(_chkAutostart.Checked);
             };
 
-            _chkGameMonitorOnly = new CheckBox
+            _chkGameMonitorOnly = new Utils.GreenCheckBox
             {
                 Text = "Affect game monitor only",
                 Location = new Point(150, 20),
@@ -296,37 +296,34 @@ namespace GUI.Forms
                 Size = new Size(colW, 324)
             };
 
-            _btnAdd = new Button
+            _btnAdd = new Utils.GreenButton
             {
                 Text = "Add",
                 Location = new Point(10, 20),
                 Size = new Size(68, 26),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnAdd.Click += (s, e) => OnAddFromRunning();
 
-            _btnAddManual = new Button
+            _btnAddManual = new Utils.GreenButton
             {
                 Text = "Add manually",
                 Location = new Point(84, 20),
                 Size = new Size(95, 26),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnAddManual.Click += (s, e) => OnAddManually();
 
-            _btnRemove = new Button
+            _btnRemove = new Utils.GreenButton
             {
                 Text = "Remove",
                 Location = new Point(185, 20),
                 Size = new Size(68, 26),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnRemove.Click += (s, e) => OnRemoveSelected();
 
-            _lvGames = new ListView
+            _lvGames = new Utils.GreenTileList
             {
                 Location = new Point(10, 52),
                 Size = new Size(colW - 20, 262),
@@ -390,13 +387,12 @@ namespace GUI.Forms
                 ForeColor = Color.FromArgb(30, 41, 59)
             };
 
-            _btnRefreshRes = new Button
+            _btnRefreshRes = new Utils.GreenButton
             {
                 Text = "Refresh",
                 Location = new Point(252, 17),
                 Size = new Size(82, 26),
                 BackColor = Color.White,
-                FlatStyle = FlatStyle.System
             };
             _btnRefreshRes.Click += (s, e) => RefreshCurrentResolution(rebuildButtons: true);
 
@@ -431,14 +427,13 @@ namespace GUI.Forms
             // ==========================================
             // 3. BOTTOM RIGHT: "Utility" button
             // ==========================================
-            _btnOpenUtility = new Button
+            _btnOpenUtility = new Utils.GreenButton
             {
                 Text = "Utility",
                 Location = new Point(rightX + colW - 120, 462),
                 Size = new Size(120, 28),
                 BackColor = Color.White,
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point),
-                FlatStyle = FlatStyle.System
             };
             _btnOpenUtility.Click += (s, e) =>
             {
@@ -450,7 +445,7 @@ namespace GUI.Forms
             // ==========================================
             // System Tray
             // ==========================================
-            var trayMenu = new ContextMenuStrip();
+            var trayMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Utils.GreenMenuColors()) };
             trayMenu.Items.Add("Open GUI 1.1.6", null, (s, e) => RestoreFromTray());
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (s, e) =>
@@ -579,13 +574,12 @@ namespace GUI.Forms
             {
                 int resW = w;
                 int resH = h;
-                var btn = new Button
+                var btn = new Utils.GreenButton
                 {
                     Text = $"{resW} x {resH}",
                     Size = new Size(btnWidth, btnHeight),
                     Margin = new Padding(2),
                     BackColor = Color.White,
-                    FlatStyle = FlatStyle.System,
                     Font = _resBtnFontRegular,
                     Tag = (resW, resH)
                 };

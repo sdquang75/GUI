@@ -354,7 +354,7 @@ namespace GUI.Utils
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             // Rounded rectangle background
-            using var brush = new SolidBrush(Color.FromArgb(59, 130, 246));
+            using var brush = new SolidBrush(Theme.Green);
             using var path = GetRoundedRect(new Rectangle(2, 2, size - 4, size - 4), 8);
             g.FillPath(brush, path);
 
