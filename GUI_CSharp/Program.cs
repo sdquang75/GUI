@@ -90,30 +90,6 @@ namespace GUI
 
             Log("Program.Main started with args: " + string.Join(" ", args));
 
-            if (args.Length >= 2 && args[0] == "--goodbyedpi-op")
-            {
-                string op = args[1].ToLowerInvariant();
-                bool enable = (op == "start" || op == "enable");
-                int parentPid = (args.Length >= 3 && int.TryParse(args[2], out int pid)) ? pid : 0;
-                string? modeId = args.Length >= 4 ? args[3] : null;
-                var (success, msg) = op == "restart"
-                    ? Engine.GoodbyeDpiEngine.RestartDirect(parentPid, modeId)
-                    : Engine.GoodbyeDpiEngine.SetEnabledDirect(enable, parentPid, modeId);
-                Log($"--goodbyedpi-op {op} (parent={parentPid}, mode={modeId}) -> {success} ({msg})");
-                Environment.Exit(Engine.GoodbyeDpiEngine.HelperExitCode(success));
-                return;
-            }
-
-            if (args.Length >= 2 && args[0] == "--goodbyedpi-watch")
-            {
-                if (int.TryParse(args[1], out int parentPid) && parentPid > 0)
-                {
-                    Engine.GoodbyeDpiEngine.RunWatchdog(parentPid);
-                }
-                Environment.Exit(0);
-                return;
-            }
-
             if (args.Length > 0 && args[0] == "--render-preview")
             {
                 Application.EnableVisualStyles();

@@ -77,7 +77,6 @@ namespace GUI.Forms
         private readonly Font _resBtnFontRegular = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
         private readonly Font _resBtnFontBold = new Font("Segoe UI", 9F, FontStyle.Bold, GraphicsUnit.Point);
         private Label _lblResStatus;
-        private Button _btnOpenUtility;
 
         private bool _startMinimized = false;
 
@@ -362,8 +361,8 @@ namespace GUI.Forms
             {
                 Text = EngineStatusText(),
                 Location = new Point(pad + 95, 466),
-                // Ends before the Utility button however long the map name is
-                Size = new Size(rightX + colW - 120 - 10 - (pad + 95), 20),
+                // Ends at the window edge however long the map name is
+                Size = new Size(rightX + colW - (pad + 95), 20),
                 AutoEllipsis = true,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold, GraphicsUnit.Point),
                 ForeColor = Color.FromArgb(22, 163, 74)
@@ -431,24 +430,6 @@ namespace GUI.Forms
             this.Controls.Add(gbQuickRes);
 
             // ==========================================
-            // 3. BOTTOM RIGHT: "Utility" button
-            // ==========================================
-            _btnOpenUtility = new Utils.GreenButton
-            {
-                Text = "Utility",
-                Location = new Point(rightX + colW - 120, 462),
-                Size = new Size(120, 28),
-                BackColor = Color.White,
-                Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point),
-            };
-            _btnOpenUtility.Click += (s, e) =>
-            {
-                using var dlg = new UtilityForm(_config);
-                dlg.ShowDialog(this);
-            };
-            this.Controls.Add(_btnOpenUtility);
-
-            // ==========================================
             // System Tray
             // ==========================================
             var trayMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Utils.GreenMenuColors()) };
@@ -485,8 +466,12 @@ namespace GUI.Forms
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Utils.LayoutScaling.FitToScreen(this, this, Screen.FromControl(this).WorkingArea);
+            // Started minimized: no real size or position yet, RestoreFromTray does it
+            if (this.WindowState != FormWindowState.Minimized) FitToScreen();
         }
+
+        private void FitToScreen() =>
+            Utils.LayoutScaling.FitToScreen(this, this, Screen.FromControl(this).WorkingArea);
 
         // Tray balloon instead of a dialog: also shows when started minimized by autostart
         private void NotifyConfigRecovery()
@@ -1349,6 +1334,7 @@ namespace GUI.Forms
                 else
                 {
                     _vibrance.Restore();
+                    _gammaEngine.Restore(); // retries a monitor that refused the reset during the mode switch
                     UpdateObserverStatus();
                 }
             }
@@ -1366,13 +1352,18 @@ namespace GUI.Forms
             {
                 this.ShowInTaskbar = true;
             }
-            // The resolution or the primary monitor may have changed while hidden
-            try { RefreshCurrentResolution(rebuildButtons: true); } catch { }
+            bool wasHidden = !this.Visible;
+            if (wasHidden)
+            {
+                // The resolution or the primary monitor may have changed meanwhile
+                try { RefreshCurrentResolution(rebuildButtons: true); } catch { }
+            }
             this.Show();
             if (this.WindowState == FormWindowState.Minimized)
             {
                 this.WindowState = FormWindowState.Normal;
             }
+            if (wasHidden) FitToScreen();
             this.BringToFront();
             this.Activate();
             if (this.IsHandleCreated)
@@ -1495,10 +1486,7 @@ namespace GUI.Forms
             // 3. Restore default screen resolution if changed during this session
             try { DisplayEngine.RestoreDefaultResolution(); } catch { }
 
-            // 4. Stop GoodbyeDPI if running
-            try { GoodbyeDpiEngine.StopOnExit(); } catch { }
-
-            // 5. Stop CS2 GSI Listener
+            // 4. Stop CS2 GSI Listener
             try { _gsiListener.Dispose(); } catch { }
         }
 

@@ -156,9 +156,6 @@ namespace GUI.Config
         [JsonPropertyName("affect_game_monitor_only")]
         public bool AffectGameMonitorOnly { get; set; } = false;
 
-        [JsonPropertyName("goodbyedpi_mode")]
-        public string GoodbyeDpiMode { get; set; } = "git_safe_reverse";
-
         [JsonPropertyName("cs2_gsi_port")]
         public int Cs2GsiPort { get; set; } = 23456;
 

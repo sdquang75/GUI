@@ -121,30 +121,30 @@ namespace GUI.Engine
 
         // Puts the monitors this app changed back on a flat (identity) LUT, as 1.1.3 did. Untouched monitors
         // (the stream screen while only the game monitor flashed) are not rewritten.
-        private void ResetChangedRamps()
+        // False when one of them refused: it stays on the list for the next reset.
+        private bool ResetChangedRamps()
         {
             _lastWriteValid = false;
             var displays = DisplayTopology.GetDisplays();
             RAMP identity = BuildIdentityRamp();
             if (displays.Count == 0)
             {
-                WriteRamp("", usePrimaryDc: true, &identity, 3);
-                return;
+                return WriteRamp("", usePrimaryDc: true, &identity, 3);
             }
 
             bool all = _restoreAll;
+            bool allReset = true;
             foreach (var d in displays)
             {
                 string key = MonitorKey(d);
                 if (!all && !_dirtyMonitors.Contains(key)) continue;
 
-                bool ok = WriteRamp(d.GdiName, d.IsPrimary, &identity, 3);
-
-                // A monitor that could not be reset stays on the list for the next reset
-                if (ok) _dirtyMonitors.Remove(key);
-                else _dirtyMonitors.Add(key);
+                // A monitor this app never changed and that refuses ramps altogether is no reason to retry
+                if (WriteRamp(d.GdiName, d.IsPrimary, &identity, 3)) _dirtyMonitors.Remove(key);
+                else if (_dirtyMonitors.Contains(key)) allReset = false;
             }
             _restoreAll = false;
+            return allReset;
         }
 
         private void MarkDirty(DisplayInfo? d)
@@ -452,7 +452,7 @@ namespace GUI.Engine
                 if (_tone.IsNeutral && Math.Abs(_lastGamma - 2.20) < 0.01 && _lastBlackBoost < 0.001 && Math.Abs(_lastContrast - 1.0) < 0.001)
                 {
                     ResetToIdentity();
-                    return true;
+                    return _lastApplyOk;
                 }
 
                 EnsureBaseCurve(_lastGamma, _lastBlackBoost);
@@ -638,9 +638,9 @@ namespace GUI.Engine
                 _tone = default;
                 ActiveMode = GammaPipelineMode.HardwareLut;
 
-                ResetHardwareLutOnly();
+                // Not ok: the next GSI packet tries again instead of leaving the screen dimmed after a flash
+                _lastApplyOk = ResetHardwareLutOnly();
                 ResetDwmGammaIfActive();
-                _lastApplyOk = true;
             }
         }
 
@@ -654,16 +654,16 @@ namespace GUI.Engine
             }
         }
 
-        private void ResetHardwareLutOnly()
+        private bool ResetHardwareLutOnly()
         {
             try
             {
                 // Every monitor this app changed, so a previous target never stays tinted / dimmed.
                 // _lastAppliedRamp is only compared while a custom curve is active, so identity is fine there.
                 _lastAppliedRamp = BuildIdentityRamp();
-                ResetChangedRamps();
+                return ResetChangedRamps();
             }
-            catch { }
+            catch { return false; }
         }
 
         public void SaveState(out GammaState state)

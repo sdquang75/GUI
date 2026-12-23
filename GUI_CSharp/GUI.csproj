@@ -22,9 +22,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="app.ico" />
-    <EmbeddedResource Include="Resources\goodbyedpi\goodbyedpi.exe" LogicalName="GUI.Goodbyedpi.goodbyedpi.exe" Condition="Exists('Resources\goodbyedpi\goodbyedpi.exe')" />
-    <EmbeddedResource Include="Resources\goodbyedpi\WinDivert.dll" LogicalName="GUI.Goodbyedpi.WinDivert.dll" Condition="Exists('Resources\goodbyedpi\WinDivert.dll')" />
-    <EmbeddedResource Include="Resources\goodbyedpi\WinDivert64.sys" LogicalName="GUI.Goodbyedpi.WinDivert64.sys" Condition="Exists('Resources\goodbyedpi\WinDivert64.sys')" />
   </ItemGroup>
 
 </Project>
