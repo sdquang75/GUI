@@ -249,6 +249,8 @@ namespace GUI
             catch (Exception ex)
             {
                 Log($"Exception in Application.Run: {ex}");
+                try { mainForm?.CleanupAndRestoreDefaults(); } catch { }
+                MessageBox.Show($"GUI could not start or had to close:\n\n{ex.Message}", "GUI", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {

@@ -1055,7 +1055,9 @@ namespace GUI.Forms
                 {
                     using var proc = Process.GetProcessById(_currentGamePid);
                     string expectedName = Path.GetFileNameWithoutExtension(exe);
-                    return !proc.HasExited && string.Equals(proc.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase);
+                    // Not HasExited: it throws for games that refuse a process handle, the only ones polled here.
+                    // GetProcessById already throws once the process is gone.
+                    return string.Equals(proc.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase);
                 }
                 catch
                 {
@@ -1188,15 +1190,12 @@ namespace GUI.Forms
             GameProfile? cs2Prof;
             lock (_gamesLock)
             {
-                if (!_config.Games.TryGetValue("cs2.exe", out cs2Prof))
-                {
-                    cs2Prof = new GameProfile { Cs2AntiFlashEnabled = true, Cs2AntiFlashMaxDim = 100 };
-                }
+                _config.Games.TryGetValue("cs2.exe", out cs2Prof);
             }
 
-            if (!cs2Prof.Cs2AntiFlashEnabled)
+            if (cs2Prof == null || !cs2Prof.Cs2AntiFlashEnabled)
             {
-                LogGsiGate("skipped: anti-flash disabled in the cs2.exe profile");
+                LogGsiGate("skipped: no cs2.exe profile, or anti-flash disabled in it");
                 if (_gammaEngine.CurrentContrast < 0.999)
                 {
                     _gammaEngine.ApplyContrast(1.0);
@@ -1204,7 +1203,7 @@ namespace GUI.Forms
                 return;
             }
 
-            // CS2 detected without its profile applied (no saved profile, or GSI ahead of the focus event): with
+            // CS2 detected without its profile applied (GSI ahead of the focus event): with
             // "Affect game monitor only", dim the monitor of the focused CS2 window. An applied profile has set the target.
             if (_config.AffectGameMonitorOnly && _gammaEngine.TargetDisplay == null)
             {
@@ -1367,6 +1366,8 @@ namespace GUI.Forms
             {
                 this.ShowInTaskbar = true;
             }
+            // The resolution or the primary monitor may have changed while hidden
+            try { RefreshCurrentResolution(rebuildButtons: true); } catch { }
             this.Show();
             if (this.WindowState == FormWindowState.Minimized)
             {
