@@ -13,12 +13,13 @@ namespace GUI.Forms
     public class GameConfigForm : Form
     {
         private readonly string _exeName;
-        private readonly GameProfile _profile;
+        private GameProfile _profile;
+        // As opened, or as of the last Apply: what Revert goes back to
+        private GameProfile _savedProfile;
         private readonly IVibranceEngine? _vibrance;
         private readonly GammaEngine? _gammaEngine;
 
         private bool _isTesting = false;
-        private int _prevVibranceLevel = 50;
         private GammaState _prevGammaState;
 
         private TrackBar _tbVibrance;
@@ -29,7 +30,6 @@ namespace GUI.Forms
         private Label _lblGammaVal;
 
         private CheckBox _chkBoost;
-        private CheckBox _chkBoostEnhanced;
         private TrackBar _tbBoost;
         private Label _lblBoostVal;
 
@@ -40,8 +40,8 @@ namespace GUI.Forms
         // Color filter
         private GroupBox _gbVib, _gbGamma, _gbBoost, _gbColor;
         private ComboBox _cbPreset;
-        private TrackBar _tbTemperature, _tbTint, _tbPictureContrast;
-        private Label _lblTemperatureVal, _lblTintVal, _lblPictureContrastVal;
+        private TrackBar _tbTemperature, _tbTint, _tbKey, _tbPictureContrast, _tbHighlights, _tbShadows, _tbSplitTone, _tbFade;
+        private Label _lblTemperatureVal, _lblTintVal, _lblKeyVal, _lblPictureContrastVal, _lblHighlightsVal, _lblShadowsVal, _lblSplitToneVal, _lblFadeVal;
 
         // Per-map looks (CS2 only). The sliders edit one look at a time: _profile's own (null) or the one of _editMap.
         private const string DefaultMapItem = "Default";
@@ -73,10 +73,26 @@ namespace GUI.Forms
         private Cs2GsiListener? _gsiListener;
 
         private Button _btnSave;
+        private Button _btnApply;
         private Button _btnTest;
         private Button _btnCancel;
 
         public GameProfile ResultProfile { get; private set; }
+
+        /// <summary>Apply was pressed: save ResultProfile, the dialog stays open.</summary>
+        public event Action? Applied;
+
+        /// <summary>What the sliders show while Test Preview runs, else null.</summary>
+        public ColorLook? PreviewLook
+        {
+            get
+            {
+                if (!_isTesting) return null;
+                var look = new ColorLook();
+                ReadSliders(look);
+                return look;
+            }
+        }
 
         public GameConfigForm(string exeName, GameProfile? initialProfile = null, IVibranceEngine? vibrance = null, GammaEngine? gamma = null, Cs2GsiListener? gsi = null, bool gameMonitorOnly = false)
         {
@@ -98,9 +114,12 @@ namespace GUI.Forms
                 Boost = 0
             };
             ResultProfile = _profile;
+            _savedProfile = _profile.Clone();
 
             InitializeComponent();
             LoadProfileData();
+            // CS2 is on a map with its own colors: those are what is on screen, so start there instead of Default
+            if (_cbMap?.Enabled == true && _playingMap != null && _profile.Maps.ContainsKey(_playingMap)) TogglePlayingMap();
 
             this.FormClosing += (s, e) =>
             {
@@ -127,11 +146,11 @@ namespace GUI.Forms
             int clientW = leftColX + contentW + leftColX;
 
             const int trackH = 32; // TrackBar ignores Size.Height unless AutoSize = false (default 45px overlaps the next row)
-            const int colorH = 190;
-            // CS2: the map row on top, then 92+118+118 on the left and 190+146 on the right (8px gaps, both 344).
-            // Others: 100+190 on the left, 145+145 on the right (both 298)
+            const int colorH = 320;
+            // CS2: the map row on top, then 100+183+183 on the left and 320+154 on the right (8px gaps, both 482).
+            // Others: 100+320 on the left, 210+210 on the right (both 428)
             int topY = isCs2 ? 12 + 58 + 8 : 12;
-            int columnBottom = topY + (isCs2 ? 344 : 298);
+            int columnBottom = topY + (isCs2 ? 482 : 428);
             int separatorY = columnBottom + 10;
             int btnY = separatorY + 10;
             int clientH = btnY + 30 + 12;
@@ -156,7 +175,7 @@ namespace GUI.Forms
             var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = clientH - separatorY };
 
             // Group 1: In-game Vibrance Level
-            int vibH = isCs2 ? 92 : 100;
+            const int vibH = 100;
             var gbVib = new GroupBox
             {
                 Text = "In-game Vibrance Level",
@@ -187,6 +206,12 @@ namespace GUI.Forms
             _tbVibrance.ValueChanged += (s, e) =>
             {
                 _lblVibranceVal.Text = $"{_tbVibrance.Value}%";
+                if (!_loadingLook)
+                {
+                    _ownVibrance = _tbVibrance.Value;
+                    if (_custom != null) _custom = (_custom.Value.Tone, _tbVibrance.Value);
+                    SyncPreset();
+                }
                 if (_isTesting) ApplyPreview();
             };
 
@@ -196,7 +221,7 @@ namespace GUI.Forms
             // Group 2: Gamma Setting
             int gammaX = isCs2 ? leftColX : rightColX;
             int gammaY = isCs2 ? topY + vibH + 8 : topY;
-            int gammaH = isCs2 ? 118 : 145;
+            int gammaH = isCs2 ? 183 : 210;
             var gbGamma = new GroupBox
             {
                 Text = "Gamma Setting",
@@ -246,18 +271,15 @@ namespace GUI.Forms
             gbGamma.Controls.Add(_lblGammaVal);
             gbGamma.Controls.Add(_tbGamma);
 
-            if (!isCs2)
+            var lblGammaTip = new Label
             {
-                var lblGammaTip = new Label
-                {
-                    Text = "Default is 2.20. Lower values brighten dark areas.",
-                    Location = new Point(12, 100),
-                    Size = new Size(304, 20),
-                    ForeColor = Color.FromArgb(100, 100, 100),
-                    Font = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point)
-                };
-                gbGamma.Controls.Add(lblGammaTip);
-            }
+                Text = "Default is 2.20. Lower values brighten dark areas.",
+                Location = new Point(12, 100),
+                Size = new Size(304, 20),
+                ForeColor = Color.FromArgb(100, 100, 100),
+                Font = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point)
+            };
+            gbGamma.Controls.Add(lblGammaTip);
 
             // Group 3: Black Boost
             int boostY = gammaY + gammaH + 8;
@@ -281,24 +303,6 @@ namespace GUI.Forms
                 UpdateBoostControlsEnabled();
                 if (_isTesting) ApplyPreview();
             };
-
-            // Enhanced curve switch: toggle it while Test Preview runs to compare with Classic
-            _chkBoostEnhanced = new Utils.GreenCheckBox
-            {
-                Text = "Enhanced",
-                Location = new Point(150, 24),
-                AutoSize = true
-            };
-            _chkBoostEnhanced.CheckedChanged += (s, e) =>
-            {
-                if (_isTesting) ApplyPreview();
-            };
-            new ToolTip().SetToolTip(_chkBoostEnhanced,
-                "Both lift the shadows the same; they differ in where the contrast is taken back.\n" +
-                "Unchecked (Classic): evenly above the shadows (0.86x everywhere at 35 %).\n" +
-                "Checked (Enhanced): mostly from the sky / lamps, so walls and models keep more\n" +
-                "(0.90x up to 0.85, sky 0.63x at 35 %). Curve only, vibrance stays as set.\n" +
-                "Toggle it during Test Preview to compare.");
 
             _lblBoostVal = new Label
             {
@@ -326,22 +330,18 @@ namespace GUI.Forms
             };
 
             gbBoost.Controls.Add(_chkBoost);
-            gbBoost.Controls.Add(_chkBoostEnhanced);
             gbBoost.Controls.Add(_lblBoostVal);
             gbBoost.Controls.Add(_tbBoost);
 
-            if (!isCs2)
+            var lblBoostTip = new Label
             {
-                var lblBoostTip = new Label
-                {
-                    Text = "Lifts dark shadows without washing out highlights.",
-                    Location = new Point(12, 100),
-                    Size = new Size(304, 20),
-                    ForeColor = Color.FromArgb(100, 100, 100),
-                    Font = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point)
-                };
-                gbBoost.Controls.Add(lblBoostTip);
-            }
+                Text = "Lifts dark shadows without washing out highlights.",
+                Location = new Point(12, 100),
+                Size = new Size(304, 20),
+                ForeColor = Color.FromArgb(100, 100, 100),
+                Font = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point)
+            };
+            gbBoost.Controls.Add(lblBoostTip);
 
             // Group 4: Color filter
             _gbVib = gbVib;
@@ -363,6 +363,7 @@ namespace GUI.Forms
             };
             foreach (var p in Presets) _cbPreset.Items.Add(p.Name);
             _cbPreset.Items.Add(CustomPresetItem);
+            _cbPreset.MaxDropDownItems = _cbPreset.Items.Count;
             _cbPreset.SelectedIndex = 0;
             IgnoreWheel(_cbPreset);
             _cbPreset.SelectionChangeCommitted += (s, e) => ApplyPreset(_cbPreset.SelectedIndex);
@@ -373,8 +374,13 @@ namespace GUI.Forms
 
             var tip = new ToolTip();
             (_tbTemperature, _lblTemperatureVal) = AddColorRow("Temperature", 60, trackH, tip, "Left: cooler (less red). Right: warmer (less blue).");
-            (_tbTint, _lblTintVal) = AddColorRow("Tint", 102, trackH, tip, "Left: greener. Right: more magenta.");
-            (_tbPictureContrast, _lblPictureContrastVal) = AddColorRow("Contrast", 144, trackH, tip, "Midtone contrast. Shadows, black and white stay where they are.");
+            (_tbTint, _lblTintVal) = AddColorRow("Tint", 92, trackH, tip, "Left: greener. Right: more magenta.");
+            (_tbKey, _lblKeyVal) = AddColorRow("High/Low key", 124, trackH, tip, "Left: low key, darker midtones and mood. Right: high key, bright and airy.\nUnlike Gamma it leaves the darkest and brightest parts alone.");
+            (_tbPictureContrast, _lblPictureContrastVal) = AddColorRow("Contrast", 156, trackH, tip, "Midtone contrast; black and white stay where they are.\nThe darkest parts stay too, unless Gamma or Black Boost has lifted them.");
+            (_tbHighlights, _lblHighlightsVal) = AddColorRow("Highlights", 188, trackH, tip, "Left: softer sky and lamps. Right: brighter. Pure white has no detail to bring back, it only turns grey.");
+            (_tbShadows, _lblShadowsVal) = AddColorRow("Shadows", 220, trackH, tip, "Left: deeper shadows. Right: brighter shadows.\nBlack Boost lifts the same dark areas, so the two can work against each other.");
+            (_tbSplitTone, _lblSplitToneVal) = AddColorRow("Split tone", 252, trackH, tip, "Right: teal shadows, orange highlights (movie look). Left: the other way round.");
+            (_tbFade, _lblFadeVal) = AddColorRow("Fade", 284, trackH, tip, "Faded film: black turns dark grey, highlights get softer. Dark areas lose contrast.", min: 0);
             _content.Controls.Add(_gbColor);
 
             if (isCs2) BuildMapRow(leftColX, contentW);
@@ -386,7 +392,7 @@ namespace GUI.Forms
                 {
                     Text = "CS2 Anti-Flashbang",
                     Location = new Point(rightColX, topY + colorH + 8),
-                    Size = new Size(colWidth, 146),
+                    Size = new Size(colWidth, 154),
                     Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
                 };
 
@@ -501,6 +507,30 @@ namespace GUI.Forms
             };
             _btnSave.Click += (s, e) => OnSave();
 
+            _btnApply = new Utils.GreenButton
+            {
+                Text = "Apply",
+                Location = new Point(leftColX + contentW - 96 - 8 - 96 - 8 - 96, btnY - separatorY),
+                Size = new Size(96, 30),
+                BackColor = Color.White,
+                Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
+            };
+            _btnApply.Click += (s, e) => OnApply();
+            new ToolTip().SetToolTip(_btnApply, "Save the settings and keep this window open. Cancel does not undo them.");
+
+            var lnkRevert = new LinkLabel
+            {
+                Text = "Revert",
+                Location = new Point(_btnApply.Left - 8 - 60, btnY - separatorY + 5),
+                Size = new Size(60, 20),
+                TextAlign = ContentAlignment.MiddleRight,
+                LinkBehavior = LinkBehavior.AlwaysUnderline,
+                LinkColor = Utils.Theme.Green,
+                ActiveLinkColor = Utils.Theme.GreenDark
+            };
+            lnkRevert.LinkClicked += (s, e) => OnRevert();
+            new ToolTip().SetToolTip(lnkRevert, "Undo every change since the last Apply or Save, on all maps.");
+
             _btnCancel = new Utils.GreenButton
             {
                 Text = "Cancel",
@@ -516,6 +546,8 @@ namespace GUI.Forms
             _content.Controls.Add(gbBoost);
             bottomBar.Controls.Add(pnlSeparator);
             bottomBar.Controls.Add(_btnTest);
+            bottomBar.Controls.Add(lnkRevert);
+            bottomBar.Controls.Add(_btnApply);
             bottomBar.Controls.Add(_btnSave);
             bottomBar.Controls.Add(_btnCancel);
             this.Controls.Add(_content);
@@ -528,7 +560,7 @@ namespace GUI.Forms
             // Tab follows the layout (the groups are not added in that order)
             int tab = 0;
             foreach (Control? c in new Control?[]
-                { _cbMap?.Parent, gbVib, gbGamma, gbBoost, _gbColor, _gbAntiFlash, _btnTest, _btnSave, _btnCancel })
+                { _cbMap?.Parent, gbVib, gbGamma, gbBoost, _gbColor, _gbAntiFlash, _btnTest, lnkRevert, _btnApply, _btnSave, _btnCancel })
             {
                 if (c != null) c.TabIndex = tab++;
             }
@@ -546,12 +578,12 @@ namespace GUI.Forms
         private static void IgnoreWheel(ComboBox box) =>
             box.MouseWheel += (s, e) => { if (!box.DroppedDown && e is HandledMouseEventArgs h) h.Handled = true; };
 
-        private (TrackBar, Label) AddColorRow(string name, int y, int trackH, ToolTip tip, string help)
+        private (TrackBar, Label) AddColorRow(string name, int y, int trackH, ToolTip tip, string help, int min = -100)
         {
             var lblName = new Label { Text = name + ":", Location = new Point(12, y + 4), Size = new Size(84, 20) };
             var track = new Utils.StepTrackBar
             {
-                Minimum = -100,
+                Minimum = min,
                 Maximum = 100,
                 Value = 0,
                 TickFrequency = 50,
@@ -569,7 +601,7 @@ namespace GUI.Forms
             };
             track.ValueChanged += (s, e) =>
             {
-                lblVal.Text = track.Value > 0 ? $"+{track.Value}" : track.Value.ToString();
+                lblVal.Text = track.Value > 0 && min < 0 ? $"+{track.Value}" : track.Value.ToString();
                 if (!_loadingLook) SyncPreset();
                 if (_isTesting) ApplyPreview();
             };
@@ -582,14 +614,22 @@ namespace GUI.Forms
             return (track, lblVal);
         }
 
-        // Starting points for the three color sliders only: vibrance and Black Boost have their own boxes and stay as set
-        private sealed record LookPreset(string Name, ColorTone Tone);
+        // Starting points for the color sliders. Vibrance stays as set unless the preset has a level of its own (the film
+        // looks modeled on the Ricoh GR image controls need one); Gamma and Black Boost always stay.
+        private sealed record LookPreset(string Name, ColorTone Tone, int? Vibrance = null);
         private static readonly LookPreset[] Presets =
         {
             new("Neutral", new ColorTone(0, 0, 0)),
             new("Cool", new ColorTone(-50, 0, 0)),
             new("Warm", new ColorTone(50, 0, 0)),
-            new("Vivid", new ColorTone(0, 0, 60))
+            new("Vivid", new ColorTone(0, 0, 60), Vibrance: 65),
+            new("Teal & Orange", new ColorTone(0, 0, 30, 60, 10, Highlights: -20, Shadows: -25)),
+            new("Old Film", new ColorTone(30, 0, 20, 20, 60, Highlights: -30)),
+            new("Cold Night", new ColorTone(-45, 0, 20, 30, 10, Highlights: -50, Shadows: -60)),
+            new("Positive Film", new ColorTone(5, 5, 55, 0, 0, Highlights: 10, Shadows: -40), Vibrance: 68),
+            new("Negative Film", new ColorTone(20, 5, -20, 15, 20, Highlights: -20, Key: 25), Vibrance: 42),
+            new("Bleach Bypass", new ColorTone(-10, 0, 90, 0, 0, Highlights: 25, Shadows: -50), Vibrance: 22),
+            new("Retro", new ColorTone(60, -20, -10, 10, 45, Highlights: -20, Key: 10), Vibrance: 38)
         };
         // Last item of the list, after Presets
         private const string CustomPresetItem = "Custom";
@@ -597,9 +637,25 @@ namespace GUI.Forms
         // Item the preset box stands for: the last one picked, or what SyncPreset found
         private int _shownPreset = 0;
         // Last own setting of the look being edited, so picking Custom after trying a preset brings it back
-        private ColorTone? _customTone;
+        private (ColorTone Tone, int Vibrance)? _custom;
+        // Vibrance to go back to after a preset that brings its own
+        private int _ownVibrance = 50;
 
-        private ColorTone SliderTone => new(_tbTemperature.Value, _tbTint.Value, _tbPictureContrast.Value);
+        private ColorTone SliderTone =>
+            new(_tbTemperature.Value, _tbTint.Value, _tbPictureContrast.Value, _tbSplitTone.Value, _tbFade.Value,
+                _tbHighlights.Value, _tbShadows.Value, _tbKey.Value);
+
+        private void SetToneSliders(ColorTone tone)
+        {
+            _tbTemperature.Value = tone.Temperature;
+            _tbTint.Value = tone.Tint;
+            _tbPictureContrast.Value = tone.Contrast;
+            _tbSplitTone.Value = tone.Split;
+            _tbFade.Value = tone.Fade;
+            _tbHighlights.Value = tone.Highlights;
+            _tbShadows.Value = tone.Shadows;
+            _tbKey.Value = tone.Key;
+        }
 
         // The list was browsed with the keyboard but closed without a pick: back to the preset in effect
         private void SettlePreset()
@@ -611,11 +667,11 @@ namespace GUI.Forms
         private void SyncPreset()
         {
             var tone = SliderTone;
-            int index = Array.FindIndex(Presets, p => p.Tone == tone);
+            int index = Array.FindIndex(Presets, p => p.Tone == tone && (p.Vibrance ?? _tbVibrance.Value) == _tbVibrance.Value);
             if (index < 0)
             {
                 index = Presets.Length;
-                _customTone = tone;
+                _custom = (tone, _tbVibrance.Value);
             }
             _shownPreset = index;
             SettlePreset();
@@ -626,13 +682,13 @@ namespace GUI.Forms
             if (index < 0 || index > Presets.Length) return;
             _shownPreset = index;
             // Custom without an own setting yet: start from where the sliders are
-            var tone = index < Presets.Length ? Presets[index].Tone : _customTone ?? SliderTone;
+            var preset = index < Presets.Length ? Presets[index] : null;
+            var custom = _custom ?? (SliderTone, _tbVibrance.Value);
             _loadingLook = true;
             try
             {
-                _tbTemperature.Value = tone.Temperature;
-                _tbTint.Value = tone.Tint;
-                _tbPictureContrast.Value = tone.Contrast;
+                _tbVibrance.Value = preset == null ? custom.Vibrance : preset.Vibrance ?? _ownVibrance;
+                SetToneSliders(preset?.Tone ?? custom.Tone);
             }
             finally
             {
@@ -709,7 +765,7 @@ namespace GUI.Forms
                 Visible = false
             };
             _lnkDeleteMap.LinkClicked += (s, e) => DeleteMapLook();
-            new ToolTip().SetToolTip(_lnkDeleteMap, "Delete this map's own colors (takes effect on Save).");
+            new ToolTip().SetToolTip(_lnkDeleteMap, "Delete this map's own colors (takes effect on Apply or Save).");
 
             _lblNowPlaying = new LinkLabel
             {
@@ -864,7 +920,11 @@ namespace GUI.Forms
         private void StoreLook()
         {
             var look = EditedLook;
-            if (look == null) return;
+            if (look != null) ReadSliders(look);
+        }
+
+        private void ReadSliders(ColorLook look)
+        {
             // No UI toggle exists for this, so the in-game Vibrance slider must always take effect
             look.VibranceEnabled = true;
             look.Vibrance = _tbVibrance.Value;
@@ -872,10 +932,14 @@ namespace GUI.Forms
             look.Gamma = Math.Round(_tbGamma.Value / 100.0, 2);
             look.BoostEnabled = _chkBoost.Checked;
             look.Boost = _tbBoost.Value;
-            look.BoostEnhanced = _chkBoostEnhanced.Checked;
             look.Temperature = _tbTemperature.Value;
             look.Tint = _tbTint.Value;
             look.PictureContrast = _tbPictureContrast.Value;
+            look.SplitTone = _tbSplitTone.Value;
+            look.Fade = _tbFade.Value;
+            look.Highlights = _tbHighlights.Value;
+            look.Shadows = _tbShadows.Value;
+            look.Key = _tbKey.Value;
         }
 
         private void ShowLook()
@@ -893,17 +957,17 @@ namespace GUI.Forms
                 UpdateGammaControlsEnabled();
 
                 _chkBoost.Checked = look.BoostEnabled;
-                _chkBoostEnhanced.Checked = look.BoostEnhanced;
                 _tbBoost.Value = Math.Clamp(look.Boost, 0, 100);
                 _lblBoostVal.Text = $"{_tbBoost.Value}%";
                 UpdateBoostControlsEnabled();
 
                 var tone = look.Tone;
-                _tbTemperature.Value = tone.Temperature;
-                _tbTint.Value = tone.Tint;
-                _tbPictureContrast.Value = tone.Contrast;
-                _customTone = null;
+                SetToneSliders(tone);
+                _custom = null;
                 SyncPreset();
+                // Saved with such a preset: what vibrance was before is not known
+                bool presetVibrance = _shownPreset < Presets.Length && Presets[_shownPreset].Vibrance != null;
+                _ownVibrance = presetVibrance ? 50 : _tbVibrance.Value;
 
                 if (_chkOwnLook != null)
                 {
@@ -932,7 +996,6 @@ namespace GUI.Forms
         {
             bool enabled = _chkBoost.Checked;
             _tbBoost.Enabled = enabled;
-            _chkBoostEnhanced.Enabled = enabled;
             _lblBoostVal.ForeColor = enabled ? Color.Black : SystemColors.GrayText;
         }
 
@@ -1174,7 +1237,6 @@ namespace GUI.Forms
             if (!_isTesting)
             {
                 _isTesting = true;
-                _prevVibranceLevel = _vibrance?.GetLevel() ?? 50;
                 if (_gammaEngine != null)
                 {
                     _gammaEngine.SaveState(out _prevGammaState);
@@ -1195,7 +1257,7 @@ namespace GUI.Forms
             }
         }
 
-        private void ApplyPreview()
+        public void ApplyPreview()
         {
             if (!_isTesting || _loadingLook) return;
 
@@ -1203,7 +1265,6 @@ namespace GUI.Forms
                 ? DisplayTopology.GetMonitorOfWindow(this.IsHandleCreated ? this.Handle : IntPtr.Zero) ?? DisplayTopology.GetPrimaryName()
                 : null;
 
-            bool enhanced = _chkBoostEnhanced.Checked;
             if (_vibrance is UnifiedVibranceEngine unified)
             {
                 unified.Apply(_tbVibrance.Value, target);
@@ -1216,12 +1277,11 @@ namespace GUI.Forms
             if (_gammaEngine != null)
             {
                 _gammaEngine.SetTargetDisplay(target);
-                var tone = ColorTone.Create(_tbTemperature.Value, _tbTint.Value, _tbPictureContrast.Value);
+                var tone = SliderTone;
                 if (_chkGamma.Checked || _chkBoost.Checked || !tone.IsNeutral)
                 {
                     double g = _chkGamma.Checked ? (_tbGamma.Value / 100.0) : 2.20;
                     double b = _chkBoost.Checked ? (_tbBoost.Value / 100.0) : 0.0;
-                    _gammaEngine.SetEnhancedBoost(enhanced);
                     _gammaEngine.SetTone(tone);
                     _gammaEngine.ApplyCurve(g, b);
                 }
@@ -1238,10 +1298,7 @@ namespace GUI.Forms
             _btnTest.BackColor = Color.White;
             _btnTest.ForeColor = SystemColors.ControlText;
 
-            if (_vibrance != null)
-            {
-                _vibrance.SetLevel(_prevVibranceLevel);
-            }
+            _vibrance?.Restore();
 
             if (_gammaEngine != null)
             {
@@ -1260,6 +1317,37 @@ namespace GUI.Forms
                 _isTesting = false;
             }
 
+            StoreResult();
+            this.DialogResult = DialogResult.OK;
+            this.Close();
+        }
+
+        private async void OnApply()
+        {
+            StoreResult();
+            _savedProfile = ResultProfile;
+            Applied?.Invoke();
+            _btnApply.Text = "✓ Applied";
+            await Task.Delay(1200);
+            if (!this.IsDisposed) _btnApply.Text = "Apply";
+        }
+
+        // Stays on the map being edited, and a running Test Preview shows the saved look right away
+        private void OnRevert()
+        {
+            CommitMapChoice();
+            _profile = _savedProfile.Clone();
+            _removedLooks.Clear();
+            // A map deleted from the list is back
+            foreach (string map in _profile.Maps.Keys)
+            {
+                if (_cbMap != null && _cbMap.FindStringExact(map) < 0) _cbMap.Items.Add(map);
+            }
+            LoadProfileData();
+        }
+
+        private void StoreResult()
+        {
             CommitMapChoice();
             StoreLook();
             if (string.IsNullOrEmpty(_profile.Name)) _profile.Name = Path.GetFileNameWithoutExtension(_exeName);
@@ -1267,10 +1355,8 @@ namespace GUI.Forms
             if (_chkAntiFlash != null) _profile.Cs2AntiFlashEnabled = _chkAntiFlash.Checked;
             _profile.Cs2AntiSmokeEnabled = false;
             if (_tbMaxDim != null) _profile.Cs2AntiFlashMaxDim = _tbMaxDim.Value;
-            ResultProfile = _profile;
-
-            this.DialogResult = DialogResult.OK;
-            this.Close();
+            // A copy: after Apply the dialog goes on editing _profile
+            ResultProfile = _profile.Clone();
         }
     }
 }

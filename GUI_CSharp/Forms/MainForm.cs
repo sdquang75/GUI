@@ -17,6 +17,9 @@ namespace GUI.Forms
     public class MainForm : Form
     {
         [DllImport("user32.dll")]
+        private static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
+
+        [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
@@ -277,7 +280,8 @@ namespace GUI.Forms
                 _saveConfigDebounceTimer?.Stop();
                 _saveConfigDebounceTimer?.Start();
 
-                if (_currentGameExe == null)
+                // A running Test Preview keeps the screen; stopping it goes back to this level
+                if (_currentGameExe == null && _configDialog?.PreviewLook == null)
                 {
                     _vibrance.SetLevel(val);
                 }
@@ -548,7 +552,7 @@ namespace GUI.Forms
 
             if (m.Msg == WM_SYSCOMMAND && ((int)m.WParam & 0xFFF0) == SC_CLOSE && !_isExplicitExit)
             {
-                this.Hide();
+                if (!ConfigDialogInFront()) this.Hide();
                 return;
             }
 
@@ -730,6 +734,7 @@ namespace GUI.Forms
 
         private void OnAddFromRunning()
         {
+            if (ConfigDialogInFront()) return;
             using var dlg = new ProcessSelectForm();
             if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedExe))
             {
@@ -761,26 +766,13 @@ namespace GUI.Forms
                     };
                 }
 
-                using var configDlg = new GameConfigForm(exe, initialProfile, _vibrance, _gammaEngine, _gsiListener, _config.AffectGameMonitorOnly);
-                if (configDlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    lock (_gamesLock)
-                    {
-                        _config.Games[exe] = configDlg.ResultProfile;
-                    }
-                    ConfigManager.Save(_config);
-                    RefreshGameTiles(exe);
-
-                    if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
-                    {
-                        ApplyGameProfile(exe, configDlg.ResultProfile);
-                    }
-                }
+                EditProfile(exe, initialProfile);
             }
         }
 
         private void OnAddManually()
         {
+            if (ConfigDialogInFront()) return;
             using var ofd = new OpenFileDialog
             {
                 Title = "Select Game",
@@ -818,26 +810,13 @@ namespace GUI.Forms
                     };
                 }
 
-                using var configDlg = new GameConfigForm(exe, initialProfile, _vibrance, _gammaEngine, _gsiListener, _config.AffectGameMonitorOnly);
-                if (configDlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    lock (_gamesLock)
-                    {
-                        _config.Games[exe] = configDlg.ResultProfile;
-                    }
-                    ConfigManager.Save(_config);
-                    RefreshGameTiles(exe);
-
-                    if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
-                    {
-                        ApplyGameProfile(exe, configDlg.ResultProfile);
-                    }
-                }
+                EditProfile(exe, initialProfile);
             }
         }
 
         private void OnEditSelected()
         {
+            if (ConfigDialogInFront()) return;
             if (_lvGames.SelectedItems.Count > 0)
             {
                 string? exe = _lvGames.SelectedItems[0].Tag as string;
@@ -852,27 +831,58 @@ namespace GUI.Forms
 
                 if (!string.IsNullOrEmpty(exe) && prof != null)
                 {
-                    using var configDlg = new GameConfigForm(exe, prof, _vibrance, _gammaEngine, _gsiListener, _config.AffectGameMonitorOnly);
-                    if (configDlg.ShowDialog(this) == DialogResult.OK)
-                    {
-                        lock (_gamesLock)
-                        {
-                            _config.Games[exe] = configDlg.ResultProfile;
-                        }
-                        ConfigManager.Save(_config);
-                        RefreshGameTiles(exe);
-
-                        if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
-                        {
-                            ApplyGameProfile(exe, configDlg.ResultProfile);
-                        }
-                    }
+                    EditProfile(exe, prof);
                 }
+            }
+        }
+
+        // Open profile dialog: while its Test Preview runs, that look stays on screen in the game and after Alt-Tab
+        private GameConfigForm? _configDialog;
+
+        private void EditProfile(string exe, GameProfile profile)
+        {
+            using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, _config.AffectGameMonitorOnly);
+            dlg.Applied += () => SaveProfile(exe, dlg.ResultProfile);
+            // ShowDialog disables this window, and a disabled window cannot be moved. What must wait for the dialog
+            // checks ConfigDialogInFront instead.
+            dlg.Shown += (s, e) => EnableWindow(this.Handle, true);
+            _configDialog = dlg;
+            try
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK) SaveProfile(exe, dlg.ResultProfile);
+            }
+            finally
+            {
+                _configDialog = null;
+            }
+        }
+
+        // The game list and closing to the tray wait until the open profile dialog is done
+        private bool ConfigDialogInFront()
+        {
+            if (_configDialog == null) return false;
+            _configDialog.Activate();
+            return true;
+        }
+
+        private void SaveProfile(string exe, GameProfile profile)
+        {
+            lock (_gamesLock)
+            {
+                _config.Games[exe] = profile;
+            }
+            ConfigManager.Save(_config);
+            RefreshGameTiles(exe);
+
+            if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyGameProfile(exe, profile);
             }
         }
 
         private void OnRemoveSelected()
         {
+            if (ConfigDialogInFront()) return;
             if (_lvGames.SelectedItems.Count > 0)
             {
                 string? exe = _lvGames.SelectedItems[0].Tag as string;
@@ -996,13 +1006,12 @@ namespace GUI.Forms
             // and vibrance all land on it
             string? target = EffectTarget(GameWindow());
             _gammaEngine.SetTargetDisplay(target);
-            ColorLook look = CurrentLook(exe, prof);
+            ColorLook look = _configDialog?.PreviewLook ?? CurrentLook(exe, prof);
             _appliedLook = look;
             _vibrance.Apply(look.VibranceEnabled ? look.Vibrance : _config.Desktop.Vibrance, target);
 
             double g = look.GammaEnabled ? look.Gamma : 2.20;
             double b = look.BoostEnabled ? (look.Boost / 100.0) : 0.0;
-            _gammaEngine.SetEnhancedBoost(look.BoostEnhanced);
             _gammaEngine.SetTone(look.Tone);
             if (string.Equals(exe, "cs2.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -1309,11 +1318,22 @@ namespace GUI.Forms
             _appliedLook = null;
             StopWatchingGameProcess();
             _gammaEnforceTimer?.Stop();
+            RestoreDesktopColors();
+            UpdateObserverStatus();
+        }
+
+        private void RestoreDesktopColors()
+        {
+            if (_configDialog?.PreviewLook != null)
+            {
+                _configDialog.ApplyPreview();
+                return;
+            }
             _vibrance.Restore();
-            // Reset every LUT first, then drop the target, so the game curve never spreads to all monitors
+            // Reset every LUT first, then drop the target, so the game curve never spreads to all monitors.
+            // Also retries a monitor that refused an earlier reset (e.g. during a mode switch).
             _gammaEngine.Restore();
             _gammaEngine.SetTargetDisplay(null);
-            UpdateObserverStatus();
         }
 
         // HDMI plugged / unplugged, MUX or Advanced Optimus switch, resolution change...
@@ -1333,8 +1353,7 @@ namespace GUI.Forms
                 }
                 else
                 {
-                    _vibrance.Restore();
-                    _gammaEngine.Restore(); // retries a monitor that refused the reset during the mode switch
+                    RestoreDesktopColors();
                     UpdateObserverStatus();
                 }
             }

@@ -25,7 +25,6 @@ namespace GUI.Engine
         public double Gamma;
         public double BlackBoost;
         public double Contrast;
-        public bool EnhancedBoost;
         public ColorTone Tone;
         public RAMP Ramp;
     }
@@ -64,19 +63,14 @@ namespace GUI.Engine
         private readonly double[] _cachedBaseCurve = new double[256];
         private double _cachedCurveGamma = -1.0;
         private double _cachedCurveBoost = -1.0;
-        private bool _cachedCurveEnhanced;
         private ColorTone _cachedCurveTone;
         // _cachedBaseCurve with the color tone applied, one per channel
         private readonly double[] _cachedRed = new double[256];
         private readonly double[] _cachedGreen = new double[256];
         private readonly double[] _cachedBlue = new double[256];
 
-        // Black Boost shape (see BlackBoostCurve). Kept across ApplyContrast calls,
+        // Color filter of the current look. Kept across ApplyContrast calls,
         // so a black flash dims the same curve the profile applied.
-        private bool _enhancedBoost;
-        public bool EnhancedBoost => _enhancedBoost;
-
-        // Color filter of the current look, kept across ApplyContrast calls like the boost shape
         private ColorTone _tone;
         public ColorTone Tone => _tone;
 
@@ -218,36 +212,23 @@ namespace GUI.Engine
         private void EnsureBaseCurve(double gamma, double blackBoost)
         {
             if (Math.Abs(_cachedCurveGamma - gamma) < 0.0001 && Math.Abs(_cachedCurveBoost - blackBoost) < 0.0001 &&
-                _cachedCurveEnhanced == _enhancedBoost && _cachedCurveTone == _tone)
+                _cachedCurveTone == _tone)
             {
                 return;
             }
 
-            var (gainR, gainG, gainB) = _tone.Gains();
+            var gains = _tone.Gains();
             for (int i = 0; i < 256; i++)
             {
-                double y = BlackBoostCurve.Evaluate(i / 255.0, gamma, blackBoost, _enhancedBoost);
+                double y = BlackBoostCurve.Evaluate(i / 255.0, gamma, blackBoost);
                 _cachedBaseCurve[i] = y;
-                y = _tone.ApplyContrast(y);
-                _cachedRed[i] = y * gainR;
-                _cachedGreen[i] = y * gainG;
-                _cachedBlue[i] = y * gainB;
+                (_cachedRed[i], _cachedGreen[i], _cachedBlue[i]) = _tone.Apply(y, gains);
             }
 
             _cachedCurveGamma = gamma;
             _cachedCurveBoost = blackBoost;
-            _cachedCurveEnhanced = _enhancedBoost;
             _cachedCurveTone = _tone;
             _rejectedContrastCeiling = -1.0;
-        }
-
-        /// <summary>Picks the Black Boost shape for the next ApplyCurve (it does not rewrite the LUT by itself).</summary>
-        public void SetEnhancedBoost(bool enhanced)
-        {
-            lock (_lock)
-            {
-                _enhancedBoost = enhanced;
-            }
         }
 
         /// <summary>Picks the color filter for the next ApplyCurve (it does not rewrite the LUT by itself).</summary>
@@ -677,7 +658,6 @@ namespace GUI.Engine
                     Gamma = _lastGamma,
                     BlackBoost = _lastBlackBoost,
                     Contrast = _lastContrast,
-                    EnhancedBoost = _enhancedBoost,
                     Tone = _tone,
                     Ramp = _lastAppliedRamp
                 };
@@ -689,7 +669,6 @@ namespace GUI.Engine
             lock (_lock)
             {
                 if (_isDisposed) return;
-                _enhancedBoost = state.EnhancedBoost;
 
                 if (state.WasActive)
                 {

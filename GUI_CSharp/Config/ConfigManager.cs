@@ -35,12 +35,7 @@ namespace GUI.Config
         [JsonPropertyName("boost")]
         public int Boost { get; set; } = 0;
 
-        // Black Boost curve (BlackBoostCurve): false = Classic (contrast taken back evenly above the shadows),
-        // true = Enhanced (taken mostly from the sky / lamps, midtones keep more). Curve only: vibrance stays as set.
-        [JsonPropertyName("boost_enhanced")]
-        public bool BoostEnhanced { get; set; } = false;
-
-        // Color filter, -100..100, 0 = off (see Engine.ColorTone)
+        // Color filter, -100..100 (fade 0..100), 0 = off (see Engine.ColorTone)
         [JsonPropertyName("temperature")]
         public int Temperature { get; set; } = 0;
 
@@ -50,8 +45,25 @@ namespace GUI.Config
         [JsonPropertyName("picture_contrast")]
         public int PictureContrast { get; set; } = 0;
 
+        [JsonPropertyName("split_tone")]
+        public int SplitTone { get; set; } = 0;
+
+        [JsonPropertyName("fade")]
+        public int Fade { get; set; } = 0;
+
+        [JsonPropertyName("highlights")]
+        public int Highlights { get; set; } = 0;
+
+        [JsonPropertyName("shadows")]
+        public int Shadows { get; set; } = 0;
+
+        // High / low key
+        [JsonPropertyName("key")]
+        public int Key { get; set; } = 0;
+
         [JsonIgnore]
-        public ColorTone Tone => ColorTone.Create(Temperature, Tint, PictureContrast);
+        public ColorTone Tone =>
+            ColorTone.Create(Temperature, Tint, PictureContrast, SplitTone, Fade, Highlights, Shadows, Key);
 
         // Whether the gamma ramp has anything to do for this look
         [JsonIgnore]
@@ -65,10 +77,14 @@ namespace GUI.Config
             Gamma = other.Gamma;
             BoostEnabled = other.BoostEnabled;
             Boost = other.Boost;
-            BoostEnhanced = other.BoostEnhanced;
             Temperature = other.Temperature;
             Tint = other.Tint;
             PictureContrast = other.PictureContrast;
+            SplitTone = other.SplitTone;
+            Fade = other.Fade;
+            Highlights = other.Highlights;
+            Shadows = other.Shadows;
+            Key = other.Key;
         }
 
         public ColorLook CloneLook()
@@ -86,16 +102,6 @@ namespace GUI.Config
 
         [JsonPropertyName("path")]
         public string Path { get; set; } = "";
-
-        // Read-only migration of the short-lived 3-way "boost_curve" picker (2026-11-21): its "Shoulder" is today's
-        // Enhanced, its "Enhanced" is today's Classic, and its "Classic" curve no longer exists. Never written back.
-        [JsonPropertyName("boost_curve")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? LegacyBoostCurve
-        {
-            get => null;
-            set { if (string.Equals(value, "Shoulder", StringComparison.OrdinalIgnoreCase)) BoostEnhanced = true; }
-        }
 
         [JsonPropertyName("cs2_antiflash_enabled")]
         public bool Cs2AntiFlashEnabled { get; set; } = true;
