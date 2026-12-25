@@ -102,7 +102,7 @@ namespace GUI.Forms
             _saveConfigDebounceTimer.Tick += (s, e) =>
             {
                 _saveConfigDebounceTimer.Stop();
-                ConfigManager.Save(_config);
+                SaveConfig();
             };
 
             _displayChangeTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -125,6 +125,7 @@ namespace GUI.Forms
                         return;
                     }
 
+                    FollowGameWindow();
                     _gammaEngine.EnforceIfNeeded();
                 }
             };
@@ -224,7 +225,7 @@ namespace GUI.Forms
             _chkAutostart.CheckedChanged += (s, e) =>
             {
                 _config.Autostart = _chkAutostart.Checked;
-                ConfigManager.Save(_config);
+                SaveConfig();
                 AutostartHelper.SetAutostart(_chkAutostart.Checked);
             };
 
@@ -241,7 +242,7 @@ namespace GUI.Forms
             {
                 if (_config.AffectGameMonitorOnly == _chkGameMonitorOnly.Checked) return;
                 _config.AffectGameMonitorOnly = _chkGameMonitorOnly.Checked;
-                ConfigManager.Save(_config);
+                SaveConfig();
                 // Move the running game's effect to the new scope right away
                 var prof = _currentGameProfile;
                 if (_currentGameExe != null && prof != null) ApplyGameProfile(_currentGameExe, prof);
@@ -290,7 +291,7 @@ namespace GUI.Forms
             _tbDesktopVib.MouseUp += (s, e) =>
             {
                 _saveConfigDebounceTimer?.Stop();
-                ConfigManager.Save(_config);
+                SaveConfig();
             };
 
             gbWinVib.Controls.Add(_tbDesktopVib);
@@ -847,8 +848,15 @@ namespace GUI.Forms
         private void EditProfile(string exe, GameProfile profile)
         {
             using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, () => _config.AffectGameMonitorOnly,
-                _config.ColorPresets, SaveConfig);
-            dlg.Applied += () => SaveProfile(exe, dlg.ResultProfile);
+                _config.ColorPresets, () => SaveConfig());
+            dlg.Applied += () => SaveProfile(exe, dlg.ResultProfile, keepUnsaved: false);
+            dlg.ReapplyRunningGame = () =>
+            {
+                var current = _currentGameProfile;
+                if (_currentGameExe == null || current == null) return false;
+                ApplyGameProfile(_currentGameExe, current);
+                return true;
+            };
             // ShowDialog disables this window, and a disabled window cannot be moved. What must wait for the dialog
             // checks ConfigDialogInFront instead.
             dlg.Shown += (s, e) => EnableWindow(this.Handle, true);
@@ -871,13 +879,26 @@ namespace GUI.Forms
             return true;
         }
 
-        private bool SaveProfile(string exe, GameProfile profile)
+        // keepUnsaved: use the profile until the app closes even if it cannot be written. Apply does not: the dialog is
+        // still open and its Revert and Cancel must stay true.
+        private bool SaveProfile(string exe, GameProfile profile, bool keepUnsaved = true)
         {
+            GameProfile? before;
             lock (_gamesLock)
             {
+                _config.Games.TryGetValue(exe, out before);
                 _config.Games[exe] = profile;
             }
-            bool saved = SaveConfig();
+            bool saved = SaveConfig(keepUnsaved);
+            if (!saved && !keepUnsaved)
+            {
+                lock (_gamesLock)
+                {
+                    if (before != null) _config.Games[exe] = before;
+                    else _config.Games.Remove(exe);
+                }
+                return false;
+            }
             RefreshGameTiles(exe);
 
             if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
@@ -887,12 +908,13 @@ namespace GUI.Forms
             return saved;
         }
 
-        private bool SaveConfig()
+        private bool SaveConfig(bool keepUnsaved = true)
         {
             bool saved = ConfigManager.Save(_config);
             if (!saved)
             {
-                try { _notifyIcon.ShowBalloonTip(10000, "GUI: not saved", "config.json could not be written. The change only lasts until GUI is closed.", ToolTipIcon.Warning); } catch { }
+                try { _notifyIcon.ShowBalloonTip(10000, "GUI: not saved", "config.json could not be written. " +
+                    (keepUnsaved ? "The change only lasts until GUI is closed." : "The change was not applied."), ToolTipIcon.Warning); } catch { }
             }
             return saved;
         }
@@ -917,7 +939,7 @@ namespace GUI.Forms
 
                     if (removed)
                     {
-                        ConfigManager.Save(_config);
+                        SaveConfig();
                         RefreshGameTiles();
 
                         if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
@@ -1132,6 +1154,18 @@ namespace GUI.Forms
         {
             if (!_config.AffectGameMonitorOnly) return null;
             return DisplayTopology.GetMonitorOfWindow(gameWindow) ?? DisplayTopology.GetPrimaryName();
+        }
+
+        // The game window can move to another monitor, or follow a splash on another one, without any focus event
+        private void FollowGameWindow()
+        {
+            var prof = _currentGameProfile;
+            if (!_config.AffectGameMonitorOnly || _currentGameExe == null || prof == null) return;
+            string? monitor = DisplayTopology.GetMonitorOfWindow(GameWindow());
+            if (monitor != null && !string.Equals(monitor, _gammaEngine.TargetDisplay, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyGameProfile(_currentGameExe, prof);
+            }
         }
 
         // Window of the running game: the foreground window when it belongs to the game (it follows a window the game
@@ -1380,8 +1414,25 @@ namespace GUI.Forms
             }
 
             _configDialog?.RefitToScreen();
-            // Cut to a lower resolution before: grow back
-            if (this.AutoScroll && this.Visible && this.WindowState != FormWindowState.Minimized) FitToScreen();
+            RefitToScreen();
+        }
+
+        // Too high for the screen now, or cut to a lower resolution before. Else it stays where the user put it.
+        private void RefitToScreen()
+        {
+            if (this.IsDisposed || !this.Visible || this.WindowState == FormWindowState.Minimized) return;
+            if (this.AutoScroll || this.Height > Screen.FromControl(this).WorkingArea.Height) FitToScreen();
+        }
+
+        private bool _wasMinimized;
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            bool minimized = this.WindowState == FormWindowState.Minimized;
+            // The resolution may have changed meanwhile. Posted: the window is still being restored.
+            if (_wasMinimized && !minimized && this.IsHandleCreated) this.BeginInvoke((MethodInvoker)RefitToScreen);
+            _wasMinimized = minimized;
         }
 
         public void RestoreFromTray()

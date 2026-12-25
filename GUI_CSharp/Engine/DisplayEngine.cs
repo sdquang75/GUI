@@ -46,6 +46,7 @@ namespace GUI.Engine
         }
 
         private const int ENUM_CURRENT_SETTINGS = -1;
+        private const int ENUM_REGISTRY_SETTINGS = -2;
         private const uint DM_PELSWIDTH = 0x00080000;
         private const uint DM_PELSHEIGHT = 0x00100000;
         private const uint DM_DISPLAYFREQUENCY = 0x00400000;
@@ -89,10 +90,11 @@ namespace GUI.Engine
                 }
 
                 var init = _initialResolution.Value;
-                var cur = GetCurrentResolution();
-                if (!cur.HasValue || cur.Value.Width != init.Width || cur.Value.Height != init.Height || cur.Value.Frequency != init.Frequency)
+                // Rollback goes to the mode saved in Windows, which can have been changed since the app started
+                var saved = GetMode(ENUM_REGISTRY_SETTINGS) ?? init;
+                if (GetCurrentResolution() != saved)
                 {
-                    Program.Log($"DisplayEngine: Restoring default resolution {init.Width}x{init.Height} @ {init.Frequency}Hz on exit");
+                    Program.Log($"DisplayEngine: Restoring default resolution {saved.Width}x{saved.Height} @ {saved.Frequency}Hz on exit");
                     Rollback(init.Width, init.Height, init.Frequency);
                 }
             }
@@ -106,11 +108,13 @@ namespace GUI.Engine
             }
         }
 
-        public static (int Width, int Height, int Frequency)? GetCurrentResolution()
+        public static (int Width, int Height, int Frequency)? GetCurrentResolution() => GetMode(ENUM_CURRENT_SETTINGS);
+
+        private static (int Width, int Height, int Frequency)? GetMode(int which)
         {
             var devmode = new DEVMODE();
             devmode.dmSize = (ushort)Marshal.SizeOf<DEVMODE>();
-            if (EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref devmode))
+            if (EnumDisplaySettings(null, which, ref devmode))
             {
                 return ((int)devmode.dmPelsWidth, (int)devmode.dmPelsHeight, (int)devmode.dmDisplayFrequency);
             }

@@ -87,6 +87,9 @@ namespace GUI.Forms
         /// <summary>Apply was pressed: save ResultProfile, the dialog stays open. False = it could not be saved.</summary>
         public event Func<bool>? Applied;
 
+        /// <summary>Shows the preview through the running game's profile (its monitor, its black flash). False = no game in focus.</summary>
+        public Func<bool>? ReapplyRunningGame { get; set; }
+
         /// <summary>What the sliders show while Test Preview runs, else null.</summary>
         public ColorLook? PreviewLook
         {
@@ -131,6 +134,8 @@ namespace GUI.Forms
             MarkSaved();
             WatchForChanges(this);
 
+            // Dragged to another monitor
+            this.ResizeEnd += (s, e) => { if (_gameMonitorOnly()) ApplyPreview(); };
             this.FormClosing += (s, e) =>
             {
                 _statusTimer?.Stop();
@@ -384,8 +389,8 @@ namespace GUI.Forms
             };
             _lnkPreset.LinkClicked += (s, e) =>
             {
-                if (_shownPreset == _presets.Count) AskPresetName();
-                else AskDeletePreset();
+                if (OwnPresetShown) AskDeletePreset();
+                else AskPresetName();
             };
             new ToolTip().SetToolTip(_lnkPreset, "Save the color sliders and Vibrance as your own preset, for every game and map, or delete it.\nTakes effect right away; Cancel and Revert do not undo it.");
             FillPresets();
@@ -594,6 +599,15 @@ namespace GUI.Forms
             Utils.LayoutScaling.Finish(this);
         }
 
+        // Minimizing the main window hides the windows it owns, and a hidden modal dialog counts as closed: the edits
+        // would be gone. Stay open instead (the main window can be minimized because it is kept enabled).
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_SHOWWINDOW = 0x0018, SW_PARENTCLOSING = 1;
+            if (m.Msg == WM_SHOWWINDOW && m.WParam == IntPtr.Zero && m.LParam == (IntPtr)SW_PARENTCLOSING) return;
+            base.WndProc(ref m);
+        }
+
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
@@ -757,7 +771,9 @@ namespace GUI.Forms
         // Last own setting of the look being edited, so picking Custom after trying a preset brings it back
         private (ColorTone Tone, int Vibrance)? _custom;
         // Vibrance to go back to after a preset that brings its own, per map ("" = Default)
-        private readonly Dictionary<string, int> _ownVibrance = new(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, int> _ownVibrance = new(StringComparer.OrdinalIgnoreCase);
+        // The same at the last save, for Revert
+        private Dictionary<string, int> _savedOwnVibrance = new();
 
         // Unknown (50) when the look was already saved with such a preset
         private int OwnVibrance =>
@@ -779,22 +795,27 @@ namespace GUI.Forms
             _tbKey.Value = tone.Key;
         }
 
+        private bool OwnPresetShown => _shownPreset >= Presets.Length && _shownPreset < _presets.Count;
+
         // The list was browsed with the keyboard but closed without a pick: back to the preset in effect
         private void SettlePreset()
         {
             if (this.IsDisposed) return;
             _cbPreset.SelectedIndex = _shownPreset;
-            bool custom = _shownPreset == _presets.Count;
-            _lnkPreset.Text = custom ? "Save" : "Delete";
-            _lnkPreset.Visible = custom || _shownPreset >= Presets.Length;
-            if (!custom) _lastOwnPreset = _shownPreset >= Presets.Length ? _presets[_shownPreset].Name : "";
+            // Something a built-in preset does not hold: own colors, or an own vibrance on top of its colors
+            bool own = _shownPreset == _presets.Count || (_presets[_shownPreset].Vibrance == null && _tbVibrance.Value != 50);
+            _lnkPreset.Text = OwnPresetShown ? "Delete" : "Save";
+            _lnkPreset.Visible = OwnPresetShown || own;
+            if (OwnPresetShown) _lastOwnPreset = _presets[_shownPreset].Name;
         }
 
         // Shows the preset the color sliders stand on (all at 0 = Neutral), else Custom
         private void SyncPreset()
         {
             var tone = SliderTone;
-            int index = _presets.FindIndex(p => p.Tone == tone && (p.Vibrance ?? _tbVibrance.Value) == _tbVibrance.Value);
+            // An exact match first: an own preset may have the colors of a built-in one that leaves vibrance alone
+            int index = _presets.FindIndex(p => p.Tone == tone && p.Vibrance == _tbVibrance.Value);
+            if (index < 0) index = _presets.FindIndex(p => p.Tone == tone && p.Vibrance == null);
             if (index < 0)
             {
                 index = _presets.Count;
@@ -808,6 +829,7 @@ namespace GUI.Forms
         {
             if (index < 0 || index > _presets.Count) return;
             _shownPreset = index;
+            if (index < Presets.Length) _lastOwnPreset = "";
             // Custom without an own setting yet: start from where the sliders are
             var preset = index < _presets.Count ? _presets[index] : null;
             var custom = _custom ?? (SliderTone, _tbVibrance.Value);
@@ -937,6 +959,7 @@ namespace GUI.Forms
             if (_cbMap == null || map == null) return;
             _profile.Maps.Remove(map);
             _removedLooks.Remove(map);
+            _ownVibrance.Remove(map);
 
             if (Array.IndexOf(KnownMaps, map) < 0 && map != _gsiListener?.CurrentMap)
             {
@@ -1093,14 +1116,11 @@ namespace GUI.Forms
                 var tone = look.Tone;
                 SetToneSliders(tone);
                 _custom = null;
+                _lastOwnPreset = "";
                 SyncPreset();
                 bool presetVibrance = _shownPreset < Presets.Length && Presets[_shownPreset].Vibrance != null;
-                if (!presetVibrance)
-                {
-                    // An own preset holds the user's level too, but not over one remembered from before it was picked
-                    if (_shownPreset < _presets.Count && _presets[_shownPreset].Vibrance != null) _ownVibrance.TryAdd(_editMap ?? "", _tbVibrance.Value);
-                    else _ownVibrance[_editMap ?? ""] = _tbVibrance.Value;
-                }
+                // Not over a level remembered from before a preset was picked, and not for a map that only follows Default
+                if (!presetVibrance && EditedLook != null) _ownVibrance.TryAdd(_editMap ?? "", _tbVibrance.Value);
 
                 if (_chkOwnLook != null)
                 {
@@ -1394,6 +1414,8 @@ namespace GUI.Forms
         public void ApplyPreview()
         {
             if (!_isTesting || _loadingLook) return;
+            // Sliders can also be moved with the wheel while the game keeps the focus
+            if (ReapplyRunningGame?.Invoke() == true) return;
 
             string? target = _gameMonitorOnly()
                 ? DisplayTopology.GetMonitorOfWindow(this.IsHandleCreated ? this.Handle : IntPtr.Zero) ?? DisplayTopology.GetPrimaryName()
@@ -1476,6 +1498,7 @@ namespace GUI.Forms
             CommitMapChoice();
             _profile = _savedProfile.Clone();
             _removedLooks.Clear();
+            _ownVibrance = new Dictionary<string, int>(_savedOwnVibrance, StringComparer.OrdinalIgnoreCase);
             // A map deleted from the list is back
             foreach (string map in _profile.Maps.Keys)
             {
@@ -1524,6 +1547,7 @@ namespace GUI.Forms
         private void MarkSaved()
         {
             _savedText = SettingsText();
+            _savedOwnVibrance = new Dictionary<string, int>(_ownVibrance);
             _lnkRevert.Visible = false;
         }
 
