@@ -267,12 +267,13 @@ namespace GUI.Config
             return defaultCfg;
         }
 
-        public static void Save(AppConfig cfg)
+        // False = nothing was written
+        public static bool Save(AppConfig cfg)
         {
             if (IsSaveBlocked)
             {
                 Program.Log("ConfigManager: save skipped (original config could not be read or backed up).");
-                return;
+                return false;
             }
 
             try
@@ -288,12 +289,25 @@ namespace GUI.Config
                 string json = JsonSerializer.Serialize(cfg, opts);
                 string tmpPath = path + ".tmp";
                 File.WriteAllText(tmpPath, json);
-                File.Move(tmpPath, path, overwrite: true);
+                for (int attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        File.Move(tmpPath, path, overwrite: true);
+                        return true;
+                    }
+                    catch (Exception) when (attempt < 3)
+                    {
+                        // Antivirus or a backup tool may hold the file for a moment
+                        Thread.Sleep(50);
+                    }
+                }
             }
             catch (Exception ex)
             {
                 Program.Log($"Failed to save config: {ex.Message}");
                 System.Diagnostics.Debug.WriteLine($"Failed to save config: {ex.Message}");
+                return false;
             }
         }
     }

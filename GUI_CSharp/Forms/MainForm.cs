@@ -245,6 +245,7 @@ namespace GUI.Forms
                 // Move the running game's effect to the new scope right away
                 var prof = _currentGameProfile;
                 if (_currentGameExe != null && prof != null) ApplyGameProfile(_currentGameExe, prof);
+                else _configDialog?.ApplyPreview();
             };
 
             var gbWinVib = new GroupBox
@@ -465,6 +466,7 @@ namespace GUI.Forms
             this.FormClosed += (s, e) => CleanupAndRestoreDefaults();
 
             Utils.LayoutScaling.Finish(this);
+            _fullSize = this.Size;
         }
 
         protected override void OnLoad(EventArgs e)
@@ -474,8 +476,10 @@ namespace GUI.Forms
             if (this.WindowState != FormWindowState.Minimized) FitToScreen();
         }
 
+        private Size _fullSize;
+
         private void FitToScreen() =>
-            Utils.LayoutScaling.FitToScreen(this, this, Screen.FromControl(this).WorkingArea);
+            Utils.LayoutScaling.FitToScreen(this, this, _fullSize, Screen.FromControl(this).WorkingArea);
 
         // Tray balloon instead of a dialog: also shows when started minimized by autostart
         private void NotifyConfigRecovery()
@@ -641,7 +645,8 @@ namespace GUI.Forms
 
         private void LoadConfigToUi()
         {
-            _chkAutostart.Checked = _config.Autostart;
+            // A lost config must not show Autostart as off while Windows still starts the app
+            _chkAutostart.Checked = _config.Autostart || AutostartHelper.IsAutostartEnabled();
             _chkGameMonitorOnly.Checked = _config.AffectGameMonitorOnly;
 
             int deskVib = Math.Clamp(_config.Desktop.Vibrance, 0, 100);
@@ -841,7 +846,7 @@ namespace GUI.Forms
 
         private void EditProfile(string exe, GameProfile profile)
         {
-            using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, _config.AffectGameMonitorOnly);
+            using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, () => _config.AffectGameMonitorOnly);
             dlg.Applied += () => SaveProfile(exe, dlg.ResultProfile);
             // ShowDialog disables this window, and a disabled window cannot be moved. What must wait for the dialog
             // checks ConfigDialogInFront instead.
@@ -865,19 +870,24 @@ namespace GUI.Forms
             return true;
         }
 
-        private void SaveProfile(string exe, GameProfile profile)
+        private bool SaveProfile(string exe, GameProfile profile)
         {
             lock (_gamesLock)
             {
                 _config.Games[exe] = profile;
             }
-            ConfigManager.Save(_config);
+            bool saved = ConfigManager.Save(_config);
             RefreshGameTiles(exe);
 
             if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
             {
                 ApplyGameProfile(exe, profile);
             }
+            if (!saved)
+            {
+                try { _notifyIcon.ShowBalloonTip(10000, "GUI: not saved", "config.json could not be written. The change only lasts until GUI is closed.", ToolTipIcon.Warning); } catch { }
+            }
+            return saved;
         }
 
         private void OnRemoveSelected()
@@ -1361,6 +1371,10 @@ namespace GUI.Forms
             {
                 Program.Log($"OnDisplayTopologyChanged failed: {ex.Message}");
             }
+
+            _configDialog?.RefitToScreen();
+            // Cut to a lower resolution before: grow back
+            if (this.AutoScroll && this.Visible && this.WindowState != FormWindowState.Minimized) FitToScreen();
         }
 
         public void RestoreFromTray()

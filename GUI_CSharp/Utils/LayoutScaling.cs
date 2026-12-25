@@ -16,15 +16,21 @@ namespace GUI.Utils
         }
 
         // Small or highly scaled screens (1366x768 at 150 %, 1080p at 200 %) are lower than some windows: the window is
-        // cut to the screen and `content` (the form itself or a panel in it) scrolls.
-        public static void FitToScreen(Form form, ScrollableControl content, Rectangle area)
+        // cut to the screen and `content` (the form itself or a panel in it) scrolls. Back to `fullSize` once that fits.
+        public static void FitToScreen(Form form, ScrollableControl content, Size fullSize, Rectangle area)
         {
-            if (form.Height > area.Height)
+            if (fullSize.Height > area.Height)
             {
                 content.AutoScroll = true;
                 // Room for the scroll bar, so it does not bring a horizontal one along
-                int width = Math.Min(form.Width + SystemInformation.VerticalScrollBarWidth, area.Width);
+                int width = Math.Min(fullSize.Width + SystemInformation.VerticalScrollBarWidth, area.Width);
                 form.Size = new Size(width, area.Height);
+            }
+            else if (content.AutoScroll)
+            {
+                content.AutoScrollPosition = Point.Empty;
+                content.AutoScroll = false;
+                form.Size = fullSize;
             }
             form.Location = new Point(
                 Math.Clamp(form.Left, area.Left, Math.Max(area.Left, area.Right - form.Width)),

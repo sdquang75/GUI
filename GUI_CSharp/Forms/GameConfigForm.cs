@@ -36,7 +36,7 @@ namespace GUI.Forms
         private Label _lblBoostVal;
 
         // Global "Affect game monitor only" setting; the Test preview then uses the monitor this dialog is on
-        private readonly bool _gameMonitorOnly;
+        private readonly Func<bool> _gameMonitorOnly;
         private string? _prevTargetDisplay;
 
         // Color filter
@@ -56,6 +56,7 @@ namespace GUI.Forms
         private CheckBox? _chkOwnLook;
         private LinkLabel? _lnkDeleteMap;
         private Panel _content;
+        private Size _fullSize;
         private LinkLabel? _lblNowPlaying;
         private string? _playingMap = null;
         private Label? _lblMapLocked;
@@ -82,8 +83,8 @@ namespace GUI.Forms
 
         public GameProfile ResultProfile { get; private set; }
 
-        /// <summary>Apply was pressed: save ResultProfile, the dialog stays open.</summary>
-        public event Action? Applied;
+        /// <summary>Apply was pressed: save ResultProfile, the dialog stays open. False = it could not be saved.</summary>
+        public event Func<bool>? Applied;
 
         /// <summary>What the sliders show while Test Preview runs, else null.</summary>
         public ColorLook? PreviewLook
@@ -97,10 +98,10 @@ namespace GUI.Forms
             }
         }
 
-        public GameConfigForm(string exeName, GameProfile? initialProfile = null, IVibranceEngine? vibrance = null, GammaEngine? gamma = null, Cs2GsiListener? gsi = null, bool gameMonitorOnly = false)
+        public GameConfigForm(string exeName, GameProfile? initialProfile = null, IVibranceEngine? vibrance = null, GammaEngine? gamma = null, Cs2GsiListener? gsi = null, Func<bool>? gameMonitorOnly = null)
         {
             _exeName = exeName;
-            _gameMonitorOnly = gameMonitorOnly;
+            _gameMonitorOnly = gameMonitorOnly ?? (() => false);
             _vibrance = vibrance;
             _gammaEngine = gamma;
             _gsiListener = gsi;
@@ -213,7 +214,7 @@ namespace GUI.Forms
                 _lblVibranceVal.Text = $"{_tbVibrance.Value}%";
                 if (!_loadingLook)
                 {
-                    _ownVibrance = _tbVibrance.Value;
+                    _ownVibrance[_editMap ?? ""] = _tbVibrance.Value;
                     if (_custom != null) _custom = (_custom.Value.Tone, _tbVibrance.Value);
                     SyncPreset();
                 }
@@ -576,8 +577,15 @@ namespace GUI.Forms
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Utils.LayoutScaling.FitToScreen(this, _content, Screen.FromControl(this.Owner ?? (Control)this).WorkingArea);
+            _fullSize = this.Size;
+            FitToScreen(this.Owner ?? (Control)this);
         }
+
+        /// <summary>The resolution changed while the dialog is open.</summary>
+        public void RefitToScreen() => FitToScreen(this);
+
+        private void FitToScreen(Control onScreenOf) =>
+            Utils.LayoutScaling.FitToScreen(this, _content, _fullSize, Screen.FromControl(onScreenOf).WorkingArea);
 
         // Scrolling over a focused combo box would switch it, and with it overwrite the sliders
         private static void IgnoreWheel(ComboBox box) =>
@@ -643,8 +651,12 @@ namespace GUI.Forms
         private int _shownPreset = 0;
         // Last own setting of the look being edited, so picking Custom after trying a preset brings it back
         private (ColorTone Tone, int Vibrance)? _custom;
-        // Vibrance to go back to after a preset that brings its own
-        private int _ownVibrance = 50;
+        // Vibrance to go back to after a preset that brings its own, per map ("" = Default)
+        private readonly Dictionary<string, int> _ownVibrance = new(StringComparer.OrdinalIgnoreCase);
+
+        // Unknown (50) when the look was already saved with such a preset
+        private int OwnVibrance =>
+            _ownVibrance.TryGetValue(_editMap ?? "", out int own) || _ownVibrance.TryGetValue("", out own) ? own : 50;
 
         private ColorTone SliderTone =>
             new(_tbTemperature.Value, _tbTint.Value, _tbPictureContrast.Value, _tbSplitTone.Value, _tbFade.Value,
@@ -692,7 +704,7 @@ namespace GUI.Forms
             _loadingLook = true;
             try
             {
-                _tbVibrance.Value = preset == null ? custom.Vibrance : preset.Vibrance ?? _ownVibrance;
+                _tbVibrance.Value = preset == null ? custom.Vibrance : preset.Vibrance ?? OwnVibrance;
                 SetToneSliders(preset?.Tone ?? custom.Tone);
             }
             finally
@@ -971,9 +983,8 @@ namespace GUI.Forms
                 SetToneSliders(tone);
                 _custom = null;
                 SyncPreset();
-                // Saved with such a preset: what vibrance was before is not known
                 bool presetVibrance = _shownPreset < Presets.Length && Presets[_shownPreset].Vibrance != null;
-                _ownVibrance = presetVibrance ? 50 : _tbVibrance.Value;
+                if (!presetVibrance) _ownVibrance[_editMap ?? ""] = _tbVibrance.Value;
 
                 if (_chkOwnLook != null)
                 {
@@ -1152,12 +1163,10 @@ namespace GUI.Forms
                     Description = "Select your CS2 game folder (e.g. Counter-Strike Global Offensive\\game)",
                     UseDescriptionForTitle = true
                 };
-                if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(fbd.SelectedPath))
-                {
-                    string p = fbd.SelectedPath;
-                    _setupCs2ExePath = FindCs2ExeNear(p) ?? _setupCs2ExePath;
-                    cfgDir = Utils.Cs2Helper.TryExtractCfgFromPath(p);
-                }
+                if (fbd.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(fbd.SelectedPath)) return;
+                string p = fbd.SelectedPath;
+                _setupCs2ExePath = FindCs2ExeNear(p) ?? _setupCs2ExePath;
+                cfgDir = Utils.Cs2Helper.TryExtractCfgFromPath(p);
             }
 
             if (string.IsNullOrEmpty(cfgDir))
@@ -1197,7 +1206,9 @@ namespace GUI.Forms
             UpdateCs2StatusUi();
 
             string regInfo = regUnlocked
-                ? "✓ 0% Pure Black: Unlocked! (Please RESTART your computer once for exclusive fullscreen 0% black to take effect; until then, hardware dimming operates at 50% clamp)."
+                ? "✓ 0% Pure Black: Unlocked!" + (Utils.Cs2Helper.GammaRangeNeedsRestart
+                    ? " (Please RESTART your computer once for exclusive fullscreen 0% black to take effect; until then, hardware dimming operates at 50% clamp)."
+                    : "")
                 : "⚠ Registry: Skipped or not elevated.";
 
             string runningNotice = isCs2Running
@@ -1268,7 +1279,7 @@ namespace GUI.Forms
         {
             if (!_isTesting || _loadingLook) return;
 
-            string? target = _gameMonitorOnly
+            string? target = _gameMonitorOnly()
                 ? DisplayTopology.GetMonitorOfWindow(this.IsHandleCreated ? this.Handle : IntPtr.Zero) ?? DisplayTopology.GetPrimaryName()
                 : null;
 
@@ -1332,10 +1343,13 @@ namespace GUI.Forms
         private async void OnApply()
         {
             StoreResult();
-            _savedProfile = ResultProfile;
-            MarkSaved();
-            Applied?.Invoke();
-            _btnApply.Text = "✓ Applied";
+            bool saved = Applied?.Invoke() ?? true;
+            if (saved)
+            {
+                _savedProfile = ResultProfile;
+                MarkSaved();
+            }
+            _btnApply.Text = saved ? "✓ Applied" : "✗ Not saved";
             await Task.Delay(1200);
             if (!this.IsDisposed) _btnApply.Text = "Apply";
         }
