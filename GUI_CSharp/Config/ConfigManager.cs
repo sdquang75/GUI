@@ -184,6 +184,27 @@ namespace GUI.Config
                 _games = dict;
             }
         }
+
+        private Dictionary<string, ColorLook> _colorPresets = new(StringComparer.OrdinalIgnoreCase);
+
+        // The user's own presets by name. Only vibrance and the color filter are used, like the built-in ones.
+        [JsonPropertyName("color_presets")]
+        public Dictionary<string, ColorLook> ColorPresets
+        {
+            get => _colorPresets;
+            set
+            {
+                var dict = new Dictionary<string, ColorLook>(StringComparer.OrdinalIgnoreCase);
+                if (value != null)
+                {
+                    foreach (var kvp in value)
+                    {
+                        if (kvp.Value != null) dict[kvp.Key] = kvp.Value;
+                    }
+                }
+                _colorPresets = dict;
+            }
+        }
     }
 
     public static class ConfigManager

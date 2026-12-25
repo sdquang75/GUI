@@ -846,7 +846,8 @@ namespace GUI.Forms
 
         private void EditProfile(string exe, GameProfile profile)
         {
-            using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, () => _config.AffectGameMonitorOnly);
+            using var dlg = new GameConfigForm(exe, profile, _vibrance, _gammaEngine, _gsiListener, () => _config.AffectGameMonitorOnly,
+                _config.ColorPresets, SaveConfig);
             dlg.Applied += () => SaveProfile(exe, dlg.ResultProfile);
             // ShowDialog disables this window, and a disabled window cannot be moved. What must wait for the dialog
             // checks ConfigDialogInFront instead.
@@ -876,13 +877,19 @@ namespace GUI.Forms
             {
                 _config.Games[exe] = profile;
             }
-            bool saved = ConfigManager.Save(_config);
+            bool saved = SaveConfig();
             RefreshGameTiles(exe);
 
             if (string.Equals(_currentGameExe, exe, StringComparison.OrdinalIgnoreCase))
             {
                 ApplyGameProfile(exe, profile);
             }
+            return saved;
+        }
+
+        private bool SaveConfig()
+        {
+            bool saved = ConfigManager.Save(_config);
             if (!saved)
             {
                 try { _notifyIcon.ShowBalloonTip(10000, "GUI: not saved", "config.json could not be written. The change only lasts until GUI is closed.", ToolTipIcon.Warning); } catch { }

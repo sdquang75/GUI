@@ -42,6 +42,7 @@ namespace GUI.Forms
         // Color filter
         private GroupBox _gbVib, _gbGamma, _gbBoost, _gbColor;
         private ComboBox _cbPreset;
+        private LinkLabel _lnkPreset;
         private TrackBar _tbTemperature, _tbTint, _tbKey, _tbPictureContrast, _tbHighlights, _tbShadows, _tbSplitTone, _tbFade;
         private Label _lblTemperatureVal, _lblTintVal, _lblKeyVal, _lblPictureContrastVal, _lblHighlightsVal, _lblShadowsVal, _lblSplitToneVal, _lblFadeVal;
 
@@ -98,13 +99,16 @@ namespace GUI.Forms
             }
         }
 
-        public GameConfigForm(string exeName, GameProfile? initialProfile = null, IVibranceEngine? vibrance = null, GammaEngine? gamma = null, Cs2GsiListener? gsi = null, Func<bool>? gameMonitorOnly = null)
+        public GameConfigForm(string exeName, GameProfile? initialProfile = null, IVibranceEngine? vibrance = null, GammaEngine? gamma = null, Cs2GsiListener? gsi = null, Func<bool>? gameMonitorOnly = null,
+            Dictionary<string, ColorLook>? ownPresets = null, Func<bool>? savePresets = null)
         {
             _exeName = exeName;
             _gameMonitorOnly = gameMonitorOnly ?? (() => false);
             _vibrance = vibrance;
             _gammaEngine = gamma;
             _gsiListener = gsi;
+            _ownPresets = ownPresets ?? new Dictionary<string, ColorLook>(StringComparer.OrdinalIgnoreCase);
+            _savePresets = savePresets ?? (() => true);
 
             // A copy: the looks are edited in place while switching between maps, and Cancel must drop all of it
             _profile = initialProfile?.Clone() ?? new GameProfile
@@ -365,18 +369,34 @@ namespace GUI.Forms
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Location = new Point(102, 22),
-                Size = new Size(210, 24)
+                Size = new Size(160, 24),
+                MaxDropDownItems = 20,
+                // The user's own presets are green in the list
+                ItemColor = name => _ownPresets.ContainsKey(name) ? Utils.Theme.Green : null
             };
-            foreach (var p in Presets) _cbPreset.Items.Add(p.Name);
-            _cbPreset.Items.Add(CustomPresetItem);
-            _cbPreset.MaxDropDownItems = _cbPreset.Items.Count;
-            _cbPreset.SelectedIndex = 0;
+            _lnkPreset = new LinkLabel
+            {
+                Location = new Point(270, 25),
+                AutoSize = true,
+                LinkBehavior = LinkBehavior.AlwaysUnderline,
+                LinkColor = Utils.Theme.Green,
+                ActiveLinkColor = Utils.Theme.GreenDark
+            };
+            _lnkPreset.LinkClicked += (s, e) =>
+            {
+                if (_shownPreset == _presets.Count) AskPresetName();
+                else AskDeletePreset();
+            };
+            new ToolTip().SetToolTip(_lnkPreset, "Save the color sliders and Vibrance as your own preset, for every game and map, or delete it.\nTakes effect right away; Cancel and Revert do not undo it.");
+            FillPresets();
+            SettlePreset();
             IgnoreWheel(_cbPreset);
             _cbPreset.SelectionChangeCommitted += (s, e) => ApplyPreset(_cbPreset.SelectedIndex);
             // Posted, so a pick made in the list is handled first
             _cbPreset.DropDownClosed += (s, e) => this.BeginInvoke((MethodInvoker)SettlePreset);
             _gbColor.Controls.Add(lblPreset);
             _gbColor.Controls.Add(_cbPreset);
+            _gbColor.Controls.Add(_lnkPreset);
 
             var tip = new ToolTip();
             (_tbTemperature, _lblTemperatureVal) = AddColorRow("Temperature", 60, trackH, tip, "Left: cooler (less red). Right: warmer (less blue).");
@@ -644,8 +664,93 @@ namespace GUI.Forms
             new("Bleach Bypass", new ColorTone(-10, 0, 90, 0, 0, Highlights: 25, Shadows: -50), Vibrance: 22),
             new("Retro", new ColorTone(60, -20, -10, 10, 45, Highlights: -20, Key: 10), Vibrance: 38)
         };
-        // Last item of the list, after Presets
+        // Last item of the list, after the presets
         private const string CustomPresetItem = "Custom";
+
+        // The user's own presets (the ones in the config, shared by every game) and what writes them to disk
+        private readonly Dictionary<string, ColorLook> _ownPresets;
+        private readonly Func<bool> _savePresets;
+        // What the list shows above Custom: the built-in presets, then the own ones
+        private List<LookPreset> _presets = new();
+        // Suggested when saving, so an own preset can be changed under its name
+        private string _lastOwnPreset = "";
+
+        private void FillPresets()
+        {
+            _presets = Presets.Concat(_ownPresets.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase)
+                .Select(p => new LookPreset(p.Key, p.Value.Tone, Math.Clamp(p.Value.Vibrance, 0, 100)))).ToList();
+            _cbPreset.Items.Clear();
+            foreach (var p in _presets) _cbPreset.Items.Add(p.Name);
+            _cbPreset.Items.Add(CustomPresetItem);
+        }
+
+        private void AskPresetName()
+        {
+            string name = _lastOwnPreset;
+            while (true)
+            {
+                using var dlg = new PresetNameForm(name);
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                name = dlg.PresetName;
+                if (IsBuiltInPreset(name))
+                {
+                    MessageBox.Show(this, $"\"{name}\" is a built-in preset. Please choose another name.", "Save Preset", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    continue;
+                }
+                if (!_ownPresets.ContainsKey(name) ||
+                    MessageBox.Show(this, $"Replace your preset \"{name}\"?", "Save Preset", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    break;
+                }
+            }
+            StorePreset(name);
+        }
+
+        private static bool IsBuiltInPreset(string name) =>
+            Presets.Select(p => p.Name).Append(CustomPresetItem).Contains(name, StringComparer.OrdinalIgnoreCase);
+
+        private void StorePreset(string name)
+        {
+            var sliders = new ColorLook();
+            ReadSliders(sliders);
+            // Gamma and Black Boost are not part of a preset
+            var tone = sliders.Tone;
+            _ownPresets.Remove(name); // so a new upper / lower case spelling is kept
+            _ownPresets[name] = new ColorLook
+            {
+                Vibrance = sliders.Vibrance,
+                Temperature = tone.Temperature,
+                Tint = tone.Tint,
+                PictureContrast = tone.Contrast,
+                SplitTone = tone.Split,
+                Fade = tone.Fade,
+                Highlights = tone.Highlights,
+                Shadows = tone.Shadows,
+                Key = tone.Key
+            };
+            _savePresets();
+            FillPresets();
+            _shownPreset = _presets.FindIndex(Presets.Length, p => p.Name == name);
+            SettlePreset();
+        }
+
+        private void AskDeletePreset()
+        {
+            string name = _presets[_shownPreset].Name;
+            if (MessageBox.Show(this, $"Delete your preset \"{name}\"? Games and maps that use it keep their colors.", "Delete Preset", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                DeletePreset(name);
+            }
+        }
+
+        private void DeletePreset(string name)
+        {
+            _ownPresets.Remove(name);
+            _lastOwnPreset = "";
+            _savePresets();
+            FillPresets();
+            SyncPreset();
+        }
 
         // Item the preset box stands for: the last one picked, or what SyncPreset found
         private int _shownPreset = 0;
@@ -677,17 +782,22 @@ namespace GUI.Forms
         // The list was browsed with the keyboard but closed without a pick: back to the preset in effect
         private void SettlePreset()
         {
-            if (!this.IsDisposed) _cbPreset.SelectedIndex = _shownPreset;
+            if (this.IsDisposed) return;
+            _cbPreset.SelectedIndex = _shownPreset;
+            bool custom = _shownPreset == _presets.Count;
+            _lnkPreset.Text = custom ? "Save" : "Delete";
+            _lnkPreset.Visible = custom || _shownPreset >= Presets.Length;
+            if (!custom) _lastOwnPreset = _shownPreset >= Presets.Length ? _presets[_shownPreset].Name : "";
         }
 
         // Shows the preset the color sliders stand on (all at 0 = Neutral), else Custom
         private void SyncPreset()
         {
             var tone = SliderTone;
-            int index = Array.FindIndex(Presets, p => p.Tone == tone && (p.Vibrance ?? _tbVibrance.Value) == _tbVibrance.Value);
+            int index = _presets.FindIndex(p => p.Tone == tone && (p.Vibrance ?? _tbVibrance.Value) == _tbVibrance.Value);
             if (index < 0)
             {
-                index = Presets.Length;
+                index = _presets.Count;
                 _custom = (tone, _tbVibrance.Value);
             }
             _shownPreset = index;
@@ -696,10 +806,10 @@ namespace GUI.Forms
 
         private void ApplyPreset(int index)
         {
-            if (index < 0 || index > Presets.Length) return;
+            if (index < 0 || index > _presets.Count) return;
             _shownPreset = index;
             // Custom without an own setting yet: start from where the sliders are
-            var preset = index < Presets.Length ? Presets[index] : null;
+            var preset = index < _presets.Count ? _presets[index] : null;
             var custom = _custom ?? (SliderTone, _tbVibrance.Value);
             _loadingLook = true;
             try
@@ -711,6 +821,7 @@ namespace GUI.Forms
             {
                 _loadingLook = false;
             }
+            SettlePreset();
             ApplyPreview();
             UpdateRevertLink();
         }
@@ -984,7 +1095,12 @@ namespace GUI.Forms
                 _custom = null;
                 SyncPreset();
                 bool presetVibrance = _shownPreset < Presets.Length && Presets[_shownPreset].Vibrance != null;
-                if (!presetVibrance) _ownVibrance[_editMap ?? ""] = _tbVibrance.Value;
+                if (!presetVibrance)
+                {
+                    // An own preset holds the user's level too, but not over one remembered from before it was picked
+                    if (_shownPreset < _presets.Count && _presets[_shownPreset].Vibrance != null) _ownVibrance.TryAdd(_editMap ?? "", _tbVibrance.Value);
+                    else _ownVibrance[_editMap ?? ""] = _tbVibrance.Value;
+                }
 
                 if (_chkOwnLook != null)
                 {
