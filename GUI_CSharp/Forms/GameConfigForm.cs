@@ -768,6 +768,8 @@ namespace GUI.Forms
 
         // Item the preset box stands for: the last one picked, or what SyncPreset found
         private int _shownPreset = 0;
+        // Vibrance when the preset was picked or the look was opened
+        private int _pickedVibrance = 50;
         // Last own setting of the look being edited, so picking Custom after trying a preset brings it back
         private (ColorTone Tone, int Vibrance)? _custom;
         // Vibrance to go back to after a preset that brings its own, per map ("" = Default)
@@ -802,8 +804,8 @@ namespace GUI.Forms
         {
             if (this.IsDisposed) return;
             _cbPreset.SelectedIndex = _shownPreset;
-            // Something a built-in preset does not hold: own colors, or an own vibrance on top of its colors
-            bool own = _shownPreset == _presets.Count || (_presets[_shownPreset].Vibrance == null && _tbVibrance.Value != 50);
+            // Something to save: own colors, or vibrance moved since a preset without a level of its own was picked
+            bool own = _shownPreset == _presets.Count || (_presets[_shownPreset].Vibrance == null && _tbVibrance.Value != _pickedVibrance);
             _lnkPreset.Text = OwnPresetShown ? "Delete" : "Save";
             _lnkPreset.Visible = OwnPresetShown || own;
             if (OwnPresetShown) _lastOwnPreset = _presets[_shownPreset].Name;
@@ -843,6 +845,7 @@ namespace GUI.Forms
             {
                 _loadingLook = false;
             }
+            _pickedVibrance = _tbVibrance.Value;
             SettlePreset();
             ApplyPreview();
             UpdateRevertLink();
@@ -1120,6 +1123,7 @@ namespace GUI.Forms
                 SetToneSliders(tone);
                 _custom = null;
                 _lastOwnPreset = "";
+                _pickedVibrance = _tbVibrance.Value;
                 SyncPreset();
                 bool presetVibrance = _shownPreset < Presets.Length && Presets[_shownPreset].Vibrance != null;
                 // Not over a level remembered from before a preset was picked, and not for a map that only follows Default
