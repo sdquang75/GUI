@@ -7,7 +7,8 @@ echo Building single-file GUI.exe...
 rem ReadyToRun: precompiled code, so startup (autostart) and the first CS2 flash packet do not wait for the JIT
 dotnet publish GUI_CSharp/GUI.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:PublishReadyToRun=true -o publish_out
 
-if errorlevel 1 (
+rem Not "if errorlevel 1": without a .NET SDK the exit code is negative
+if %ERRORLEVEL% neq 0 (
     echo.
     echo [ERROR] Build failed! Check errors above.
     exit /b 1

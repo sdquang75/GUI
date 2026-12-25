@@ -218,11 +218,25 @@ namespace GUI.Config
 
             // 2. Check local directory (portable mode)
             string localPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");
-            if (File.Exists(localPath)) return localPath;
+            if (File.Exists(localPath) && IsOwnConfig(localPath)) return localPath;
 
             // 3. Default to AppData
             if (!Directory.Exists(appDataDir)) Directory.CreateDirectory(appDataDir);
             return appDataFile;
+        }
+
+        // Any program can have a config.json in the folder GUI.exe was put in: do not adopt and overwrite that one
+        private static bool IsOwnConfig(string path)
+        {
+            try
+            {
+                string text = File.ReadAllText(path);
+                return text.Contains("\"games\"", StringComparison.OrdinalIgnoreCase) && text.Contains("\"desktop\"", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return true; // locked for a moment: Load tries again
+            }
         }
 
         // Set when the existing config could not be read: a copy kept for the user (null if none could be made)

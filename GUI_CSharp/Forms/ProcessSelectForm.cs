@@ -100,10 +100,11 @@ namespace GUI.Forms
                 {
                     try
                     {
-                        string name = (p.ProcessName + ".exe").ToLowerInvariant();
+                        // The real file name, as the observer reports it: not every game ends in .exe
+                        string path = Utils.ProcessHelper.GetProcessPath(p.Id);
+                        string name = (string.IsNullOrEmpty(path) ? p.ProcessName + ".exe" : Path.GetFileName(path)).ToLowerInvariant();
                         if (Array.IndexOf(ignored, name) >= 0) continue;
 
-                        string path = Utils.ProcessHelper.GetProcessPath(p.Id);
                         if (!seen.Contains(name))
                         {
                             seen.Add(name);

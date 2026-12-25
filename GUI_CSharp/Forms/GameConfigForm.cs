@@ -895,7 +895,10 @@ namespace GUI.Forms
                 // look is kept while the dialog is open in case the box is ticked again.
                 if (_chkOwnLook.Checked)
                 {
-                    _profile.Maps[_editMap] = _removedLooks.Remove(_editMap, out var kept) ? kept : _profile.CloneLook();
+                    bool isKept = _removedLooks.Remove(_editMap, out var kept);
+                    _profile.Maps[_editMap] = isKept ? kept! : _profile.CloneLook();
+                    // The copy also takes over which vibrance to go back to after a preset
+                    if (!isKept && _ownVibrance.TryGetValue("", out int own)) _ownVibrance[_editMap] = own;
                 }
                 else
                 {
@@ -1301,8 +1304,8 @@ namespace GUI.Forms
                 };
                 if (fbd.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(fbd.SelectedPath)) return;
                 string p = fbd.SelectedPath;
-                _setupCs2ExePath = FindCs2ExeNear(p) ?? _setupCs2ExePath;
                 cfgDir = Utils.Cs2Helper.TryExtractCfgFromPath(p);
+                _setupCs2ExePath = FindCs2ExeNear(p) ?? (cfgDir != null ? FindCs2ExeNear(cfgDir) : null) ?? _setupCs2ExePath;
             }
 
             if (string.IsNullOrEmpty(cfgDir))

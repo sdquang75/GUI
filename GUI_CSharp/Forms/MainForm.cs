@@ -224,6 +224,7 @@ namespace GUI.Forms
             };
             _chkAutostart.CheckedChanged += (s, e) =>
             {
+                if (_config.Autostart == _chkAutostart.Checked) return;
                 _config.Autostart = _chkAutostart.Checked;
                 SaveConfig();
                 AutostartHelper.SetAutostart(_chkAutostart.Checked);
@@ -652,6 +653,7 @@ namespace GUI.Forms
 
             int deskVib = Math.Clamp(_config.Desktop.Vibrance, 0, 100);
             _tbDesktopVib.Value = deskVib;
+            _saveConfigDebounceTimer?.Stop(); // started by the line above, but nothing was changed
             _lblDesktopVibVal.Text = $"{deskVib} %";
 
             RefreshGameTiles();
@@ -868,6 +870,10 @@ namespace GUI.Forms
             finally
             {
                 _configDialog = null;
+                // Closed without taking the focus from the game (X in the Alt-Tab view): the end of a Test Preview went
+                // back to the desktop colors
+                var current = _currentGameProfile;
+                if (!_isCleanedUp && _currentGameExe != null && current != null) ApplyGameProfile(_currentGameExe, current);
             }
         }
 
@@ -1087,7 +1093,8 @@ namespace GUI.Forms
                 try
                 {
                     using var proc = Process.GetProcessById(_currentGamePid);
-                    string expectedName = Path.GetFileNameWithoutExtension(exe);
+                    // ProcessName only drops .exe, not e.g. .bin
+                    string expectedName = exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe[..^4] : exe;
                     // Not HasExited: it throws for games that refuse a process handle, the only ones polled here.
                     // GetProcessById already throws once the process is gone.
                     return string.Equals(proc.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase);
