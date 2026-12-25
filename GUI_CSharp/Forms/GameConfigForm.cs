@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -16,6 +17,7 @@ namespace GUI.Forms
         private GameProfile _profile;
         // As opened, or as of the last Apply: what Revert goes back to
         private GameProfile _savedProfile;
+        private string? _savedText;
         private readonly IVibranceEngine? _vibrance;
         private readonly GammaEngine? _gammaEngine;
 
@@ -74,6 +76,7 @@ namespace GUI.Forms
 
         private Button _btnSave;
         private Button _btnApply;
+        private LinkLabel _lnkRevert;
         private Button _btnTest;
         private Button _btnCancel;
 
@@ -120,6 +123,8 @@ namespace GUI.Forms
             LoadProfileData();
             // CS2 is on a map with its own colors: those are what is on screen, so start there instead of Default
             if (_cbMap?.Enabled == true && _playingMap != null && _profile.Maps.ContainsKey(_playingMap)) TogglePlayingMap();
+            MarkSaved();
+            WatchForChanges(this);
 
             this.FormClosing += (s, e) =>
             {
@@ -518,7 +523,7 @@ namespace GUI.Forms
             _btnApply.Click += (s, e) => OnApply();
             new ToolTip().SetToolTip(_btnApply, "Save the settings and keep this window open. Cancel does not undo them.");
 
-            var lnkRevert = new LinkLabel
+            _lnkRevert = new LinkLabel
             {
                 Text = "Revert",
                 Location = new Point(_btnApply.Left - 8 - 60, btnY - separatorY + 5),
@@ -528,8 +533,8 @@ namespace GUI.Forms
                 LinkColor = Utils.Theme.Green,
                 ActiveLinkColor = Utils.Theme.GreenDark
             };
-            lnkRevert.LinkClicked += (s, e) => OnRevert();
-            new ToolTip().SetToolTip(lnkRevert, "Undo every change since the last Apply or Save, on all maps.");
+            _lnkRevert.LinkClicked += (s, e) => OnRevert();
+            new ToolTip().SetToolTip(_lnkRevert, "Undo every change since the last Apply or Save, on all maps.");
 
             _btnCancel = new Utils.GreenButton
             {
@@ -546,7 +551,7 @@ namespace GUI.Forms
             _content.Controls.Add(gbBoost);
             bottomBar.Controls.Add(pnlSeparator);
             bottomBar.Controls.Add(_btnTest);
-            bottomBar.Controls.Add(lnkRevert);
+            bottomBar.Controls.Add(_lnkRevert);
             bottomBar.Controls.Add(_btnApply);
             bottomBar.Controls.Add(_btnSave);
             bottomBar.Controls.Add(_btnCancel);
@@ -560,7 +565,7 @@ namespace GUI.Forms
             // Tab follows the layout (the groups are not added in that order)
             int tab = 0;
             foreach (Control? c in new Control?[]
-                { _cbMap?.Parent, gbVib, gbGamma, gbBoost, _gbColor, _gbAntiFlash, _btnTest, lnkRevert, _btnApply, _btnSave, _btnCancel })
+                { _cbMap?.Parent, gbVib, gbGamma, gbBoost, _gbColor, _gbAntiFlash, _btnTest, _lnkRevert, _btnApply, _btnSave, _btnCancel })
             {
                 if (c != null) c.TabIndex = tab++;
             }
@@ -695,6 +700,7 @@ namespace GUI.Forms
                 _loadingLook = false;
             }
             ApplyPreview();
+            UpdateRevertLink();
         }
 
         // ---- Per-map looks ----
@@ -983,6 +989,7 @@ namespace GUI.Forms
                 _loadingLook = false;
             }
             ApplyPreview();
+            UpdateRevertLink();
         }
 
         private void UpdateGammaControlsEnabled()
@@ -1326,6 +1333,7 @@ namespace GUI.Forms
         {
             StoreResult();
             _savedProfile = ResultProfile;
+            MarkSaved();
             Applied?.Invoke();
             _btnApply.Text = "✓ Applied";
             await Task.Delay(1200);
@@ -1344,19 +1352,59 @@ namespace GUI.Forms
                 if (_cbMap != null && _cbMap.FindStringExact(map) < 0) _cbMap.Items.Add(map);
             }
             LoadProfileData();
+            MarkSaved();
         }
 
         private void StoreResult()
         {
             CommitMapChoice();
+            ResultProfile = CurrentProfile();
+        }
+
+        // The profile as the dialog shows it now. A copy: after Apply the dialog goes on editing _profile.
+        private GameProfile CurrentProfile()
+        {
             StoreLook();
-            if (string.IsNullOrEmpty(_profile.Name)) _profile.Name = Path.GetFileNameWithoutExtension(_exeName);
-            _profile.Path = CurrentProfilePath;
-            if (_chkAntiFlash != null) _profile.Cs2AntiFlashEnabled = _chkAntiFlash.Checked;
-            _profile.Cs2AntiSmokeEnabled = false;
-            if (_tbMaxDim != null) _profile.Cs2AntiFlashMaxDim = _tbMaxDim.Value;
-            // A copy: after Apply the dialog goes on editing _profile
-            ResultProfile = _profile.Clone();
+            var profile = _profile.Clone();
+            if (string.IsNullOrEmpty(profile.Name)) profile.Name = Path.GetFileNameWithoutExtension(_exeName);
+            profile.Path = CurrentProfilePath;
+            if (_chkAntiFlash != null) profile.Cs2AntiFlashEnabled = _chkAntiFlash.Checked;
+            profile.Cs2AntiSmokeEnabled = false;
+            if (_tbMaxDim != null) profile.Cs2AntiFlashMaxDim = _tbMaxDim.Value;
+            return profile;
+        }
+
+        // Everything Revert can undo, as text to compare (the game path is not: Setup keeps the one it found)
+        private string SettingsText()
+        {
+            var profile = CurrentProfile();
+            profile.Path = "";
+            var maps = profile.Maps.OrderBy(m => m.Key, StringComparer.OrdinalIgnoreCase).ToList();
+            profile.Maps = new Dictionary<string, ColorLook>();
+            return JsonSerializer.Serialize(profile) + JsonSerializer.Serialize(maps);
+        }
+
+        // Revert only shows while something differs from the last save
+        private void UpdateRevertLink()
+        {
+            if (_loadingLook || _savedText == null) return;
+            _lnkRevert.Visible = SettingsText() != _savedText;
+        }
+
+        private void MarkSaved()
+        {
+            _savedText = SettingsText();
+            _lnkRevert.Visible = false;
+        }
+
+        private void WatchForChanges(Control parent)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                if (c is TrackBar track) track.ValueChanged += (s, e) => UpdateRevertLink();
+                else if (c is CheckBox check) check.CheckedChanged += (s, e) => UpdateRevertLink();
+                WatchForChanges(c);
+            }
         }
     }
 }
